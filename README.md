@@ -2,7 +2,7 @@
 
 **Starfire 4.6.3 (Bellatrix)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
 
-Starfire is designed to work with [Signet](https://github.com/ddesai76/signet), a coordination language for wiring modules written in different languages. Signet comes built into Starfire, and also runs on its own as the `signet` command (`pipx install signet-lang`). Each point's Signals box holds the Signet that connects its module to Signals from earlier points, and a whole card can be imported from or exported as a Signet wiring script (`.sg`). A test card's modules and the Signals connecting them make up a ***System***, which Starfire draws as a block diagram.
+Signet, a coordination language for wiring modules written in different languages, comes built into Starfire, and also runs on its own as the `signet` command (`pipx install signet-lang`). Each point's Signals box holds the Signet that connects its module to Signals from earlier points, and a whole card can be imported from or exported as a Signet wiring script (`.sg`). A test card's modules and the Signals connecting them make up a ***System***, which Starfire draws as a block diagram.
 
 Together, Starfire and Signet enable a test evolution to be organized, visualized, and evaluated as a ***System of Signals***.
 
