@@ -1,3 +1,11 @@
+/* Fonts ship in static/fonts (SIL OFL; DejaVu's licence beside them), so Starfire works air-gapped */
+@font-face { font-family: "B612 Mono"; font-weight: 400; src: url("/static/fonts/b612-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "B612 Mono"; font-weight: 700; src: url("/static/fonts/b612-mono-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "B612"; font-weight: 400; src: url("/static/fonts/b612-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "B612"; font-weight: 700; src: url("/static/fonts/b612-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "Intel One Mono"; font-weight: 400; src: url("/static/fonts/intel-one-mono-latin-400-normal.woff2") format("woff2"); }
+@font-face { font-family: "Intel One Mono"; font-weight: 700; src: url("/static/fonts/intel-one-mono-latin-700-normal.woff2") format("woff2"); }
+@font-face { font-family: "DejaVu Sans Mono"; src: url("/static/fonts/DejaVuSansMono.ttf") format("truetype"); }
 :root {
     --bg:#080908; --panel:#0c0e0c; --hi:#101310;
     --stroke:#243520; --stroke-hi:#405a3a;
@@ -34,6 +42,13 @@
   }
   .pt-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
   .pt-head input.seq { width: 60px; text-align: center; font-weight: 700; color: var(--bl); }
+  .pt-head .badges { display: flex; gap: 4px; }
+  .pt-head .badges:empty { display: none; }
+  .badge { display: inline-block; min-width: 3.2em; height: 1.6em; line-height: 1.6em; padding: 0 .6em; border-radius: 3px;
+           font-size: 11px; font-weight: 700; text-align: center; color: var(--bg); background: var(--bl); }
+  .badge.b-amber { background: var(--amb); } .badge.b-red { background: var(--rd); } .badge.b-green { background: var(--nvg); }
+  .badge.b-magenta { background: var(--magenta); } .badge.b-purple { background: var(--pu); } .badge.b-indigo { background: var(--ind); }
+  .badge.b-garnet { background: var(--gar); }
   .pt-head .pt-btns { margin-left: auto; display: flex; gap: 4px; }
   .pt-main { display: grid; grid-template-columns: 1fr 1fr 1fr 1fr; gap: 8px; margin-bottom: 8px; }
   .pt-main textarea { min-height: 62px; min-height: calc(3lh + 12px); resize: vertical; }   /* three lines */
@@ -435,6 +450,8 @@
 .sy-box.ok rect { stroke: var(--ebl); stroke-opacity: 1; }
 .sy-box.failed rect { stroke: var(--rd); stroke-opacity: 1; }
 .sy-box.dim rect { stroke-dasharray: 4 3; }
+.sy-box.operator rect { stroke: var(--amb); stroke-opacity: 1; }
+.sy-box.plot rect { stroke: var(--magenta); stroke-opacity: 1; stroke-dasharray: 5 3; }
 .sy-label { fill: var(--ebl); font-size: 12px; font-weight: 700; }
 .sy-box.dim .sy-label, .sy-box.dim .sy-port-name { fill: var(--dim); }
 .sy-port-name { fill: var(--nw); font-size: 11px; }
@@ -530,6 +547,12 @@
 .pin-btn[data-kind="other"]:hover, .pin-btn[data-kind="other"].active { color: var(--rd); border-color: var(--rd); }
 .btn.pin-toggle { margin-right: 4px; }
 .btn.pin-toggle.on { color: var(--amb); border-color: var(--amb); }
+/* AUTORUN on, filled: magenta in Dark, the theme's ink in Retro, NVIS and Garnet, black with white text in B/W */
+.btn.autorun-btn.on, .btn.autorun-btn.on:hover { background: var(--magenta); color: var(--bg); border-color: var(--magenta); }
+[data-theme="mono"] .btn.autorun-btn.on, [data-theme="mono"] .btn.autorun-btn.on:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+.pt-card.pt-plot { border-style: dashed; }
+.pt-card.pt-plot .pt-head { display: flex; gap: 10px; align-items: center; }
+.pt-card.pt-plot .pl-name { color: var(--magenta); font-weight: 700; }
 /* Test Report: a point's parameters on one line, wrapping to two at most, then "..." */
 .report-doc .rp-params { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
@@ -543,6 +566,7 @@
 }
 [data-theme="mono"][data-ink="retro"] { --ink:#FFB300; --paper:#0B0A0C; }    /* Retro: amber */
 [data-theme="mono"][data-ink="nvis"] { --ink:#39FF14; --paper:#0B0A0C; }     /* NVIS green on Retro's background */
+[data-theme="mono"][data-ink="garnet"] { --ink:#D92B52; --paper:#0B0C10; }
 [data-theme="mono"] ::selection { background: var(--ink); color: var(--paper); }
 [data-theme="mono"] .sig-wrap textarea::selection { background: transparent; }
 [data-theme="mono"] #modTable select { background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%),
@@ -604,3 +628,9 @@
 [data-theme="mono"] .sy-legend i.box { border: 1px solid var(--ink); }
 [data-theme="mono"] .sy-legend i.box.ok { border-width: 2px; }
 [data-theme="mono"] .sy-legend i.box.failed { border-width: 4px; }
+
+/* Plots in a Test Report: drawn as in their PL- tab; the note under a WebGL panel shows only on paper */
+.report-doc section.rp-pl { margin: 12px 0; }
+.report-doc .rp-plot-page { height: 620px; }
+.report-doc .rp-webgl-note { display: none; font-size: 11px; }
+@media print { .report-doc .rp-webgl-note { display: block; } .report-doc .rp-pl { break-inside: avoid; } }

@@ -1,8 +1,8 @@
 #
 # starfire.ps1:   BUILD AND RUN LAUNCHER (WINDOWS)
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-11-17
-# VERSION:        4.6.0 (BELLATRIX)
+# UPDATED:        2026-12-09
+# VERSION:        5.0.0 (GARNET)
 
 # The Windows counterpart of starfi.sh: builds starfire.exe (via PyInstaller) into a dist folder, and/or runs it.
 # The default dist folder is dist\. Needs Python 3 (python.org or winget; not the Microsoft Store stub).
@@ -51,7 +51,7 @@ if ($Clean -and -not $Build) {
 }
 
 if ($Build) {
-    $missing = @("starfire.py", "static\starfire.css", "static\test.html", "static\campaign.html", "static\system.html") |
+    $missing = @("starfire.py", "static\starfire.css", "static\test.html", "static\campaign.html", "static\system.html", "static\plot.html", "static\plotly.min.js") |
         Where-Object { -not (Test-Path $_) }
     if ($missing) { Fail ("missing required file(s) next to starfire.ps1: " + ($missing -join ", ")) }
     if (-not (Test-Path signet.py)) { Write-Warning "no signet.py next to starfire.ps1 -- building without Signet, so Signals are off." }

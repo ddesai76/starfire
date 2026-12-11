@@ -3,15 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Starfire -- test card</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/starfire.css">
 <script>   // the theme last set in the campaign sidebar: dark, mono (B/W), retro or nvis (an older "light" counts as mono)
   const applyTheme = v => {     // retro and nvis are mono with another ink and paper
     const r = document.documentElement.dataset;
-    v = v === "light" ? "mono" : v;
-    if (["mono", "retro", "nvis"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
+    v = v === "light" ? "mono" : v === "garnet" && !("garnet" in r) ? "dark" : v;
+    if (["mono", "retro", "nvis", "garnet"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
     else { delete r.theme; delete r.ink; }
   };
   try { applyTheme(localStorage.getItem("starfire-theme")); } catch (e) {}
@@ -461,7 +458,56 @@ async function refreshPortMap() {
     if (el && moduleIsOpen(q)) { el.innerHTML = connHtml(i, q); bindConn(i); }
   });
 }
-function schedulePortMap() { clearTimeout(portMapTimer); portMapTimer = setTimeout(refreshPortMap, 400); }
+function schedulePortMap() { clearTimeout(portMapTimer); portMapTimer = setTimeout(() => { refreshPortMap(); refreshPlots(); }, 400); }
+
+// Plot points: one per plot() page in the Signals boxes, derived each time and never saved, numbered last point + 10,
+// + 20... Each opens its PL- tab by itself when its page first has data, and again when it changes after a close.
+let plotPoints = [], plotErrors = [];
+const plotSeen = {};    // seq -> the stamp its tab last opened for
+async function refreshPlots() {
+  if (!SIGNET_AVAILABLE) return;
+  try {
+    const r = await (await fetch("/card_plots", {method: "POST", body: JSON.stringify({card})})).json();
+    const sig = x => JSON.stringify([x.points || [], x.errors || []].map(a => a.map(q => q.seq ? [q.seq, q.name, q.title, q.lines.length] : q)));
+    const changed = sig(r) !== sig({points: plotPoints, errors: plotErrors});
+    plotPoints = r.points || []; plotErrors = r.errors || [];
+    if (changed) renderPoints();
+  } catch (e) {}
+}
+async function watchPlots() {
+  await refreshPlots();
+  for (const pp of plotPoints) {
+    try {
+      const res = await fetch("/plot_page", {method: "POST", body: JSON.stringify({card, campaign: pointCampaign() || "XX-000", live: campaignLive(), point: pp.seq})});
+      const r = await res.json();
+      const P = window.parent !== window && window.parent.openPlotTab ? window.parent : null;
+      if (res.ok && r.ready && plotSeen[pp.seq] !== r.stamp) {
+        if (P && !P.plotTabOpen(card.id, pp.seq)) P.openPlotTab(card.id, pp.seq, pp.title, false);
+        plotSeen[pp.seq] = r.stamp;
+      }
+    } catch (e) {}
+  }
+  setTimeout(watchPlots, 2000);
+}
+setTimeout(watchPlots, 800);
+function openPlot(seq) {
+  const pp = plotPoints.find(q => q.seq === seq);
+  if (!pp) return;
+  if (window.parent !== window && window.parent.openPlotTab) window.parent.openPlotTab(card.id, pp.seq, pp.title, true);
+  else window.open(`/plot?card=${encodeURIComponent(card.id)}&point=${encodeURIComponent(seq)}`, "_blank");
+}
+function renderPlotPoints(list) {
+  plotPoints.forEach(pp => {
+    const div = document.createElement("div");
+    div.className = "pt-card pt-plot";
+    div.innerHTML = `<div class="pt-head"><input class="seq" value="${esc(pp.seq)}" disabled title="a plot point: derived from the plot() lines, not saved">
+      <span class="pl-name">${esc(pp.name)}</span><span class="hint">PL-${esc(pp.title)}: ${pp.lines.map(l => `${esc(l.box)}:${esc(l.values.join(", "))}`).join("; ")}</span>
+      <button class="btn mini" data-plotopen="${esc(pp.seq)}">open</button></div>`;
+    div.querySelector("[data-plotopen]").addEventListener("click", () => openPlot(pp.seq));
+    list.appendChild(div);
+  });
+  plotErrors.forEach(e => { const d = document.createElement("div"); d.className = "module-status failed"; d.textContent = e; list.appendChild(d); });
+}
 
 const RE_SIG_CONNECT = /^(\s*)connect\(\s*([^,()\s]+)\s*,\s*((?:[A-Za-z0-9_-]+\.|\d+:)[A-Za-z_]\w*)\s*\)\s*(#.*)?$/i;   // to module.input or point:input
 const RE_SIG_ROUTE = /^(\s*)route\(\s*([^,()\s]+)\s*,\s*(exit|merge)\s*,\s*\[([^\]]*)\]\s*\)\s*(#.*)?$/i;
@@ -606,7 +652,7 @@ function connHtml(i, p) {
   }).map(l => `<div class="conn-row"><span class="st-bad">${esc(l.src)}:${esc(l.out)} → ${esc(l.dst)}:${esc(l.input)}: ${esc(l.bad)}</span></div>`);
   return `<label>Ports</label>${inRows.join("")}${outRows.join("")}${strays.join("")}`;
 }
-function connRef(row, out) { return `${row.seq}:${row.stem}.${out}.sig`; }
+function connRef(row, out) { return `${row.seq}:${row.stem}.${out}!`; }
 function connSame(row, out) {
   return ref => { const m = ref.match(/^(?:(\d+):)?([A-Za-z0-9_-]+)\.([A-Za-z_]\w*)(?:\.sig|!)$/); return !!m && (m[1] === undefined || m[1] === row.seq) && m[2] === row.stem && m[3] === out; };
 }
@@ -622,7 +668,7 @@ function connFeed(drow, inp) {
   return hits.length === 1 ? {seq: String(hits[0].seq), T: T2} : hits.length ? {many: true} : null;
 }
 // The Signals boxes to change to connect (on) or disconnect row's output and drow's input: {seq: text},
-// or a reason the checkboxes can't. A new connection goes in the source's box, connect(10:psu.volts.sig, 20:volts),
+// or a reason the checkboxes can't. A new connection goes in the source's box, connect(10:psu.volts!, 20:volts),
 // or joins its route exit; a second source moves the input to the receiving box as a route merge.
 function connEdit(row, out, drow, inp, on) {
   const same = connSame(row, out), S = connRef(row, out), T1 = `${drow.stem}.${inp}`, T2 = `${drow.seq}:${inp}`;
@@ -732,6 +778,7 @@ function modulePanelHtml(i, p) {
       <datalist id="pt-modlist-${i}">${names.map(n => `<option value="${esc(n)}">`).join("")}</datalist>
       <button class="btn mini" data-modrun="${i}"${st.status === "running" ? " disabled" : ""}>run</button>
       <button class="btn mini break-btn" data-modbreak="${i}"${["running", "waiting"].includes(st.status) ? "" : " disabled"}>break</button>
+      <button class="btn mini autorun-btn${p.autorun ? " on" : ""}" data-autorun="${i}" title="AUTORUN: RUN on an AUTORUN point runs it and every later AUTORUN point, in order">autorun</button>
     </div>
     <label>Parameters</label>
     ${prows ? `<table class="measure-table"><colgroup><col class="pr-name"><col class="pr-val"><col class="mt-del"></colgroup><tr><th>Name</th><th>Value</th><th class="blank-th"></th></tr>${prows}</table>` : ""}
@@ -793,6 +840,11 @@ function runPinned(p, mod) {
 // Signet syntax colours for the Signals box: a coloured copy of the text sits behind the (transparent) textarea.
 const SIG_COMMANDS = new Set(("let where connect if then else end break multiplex demultiplex echo output run when within by finish delay " +
   "escape for next index route exit merge interchange belongs befits comment complete failed broken running column function subprocess return map warp unity listen Re Im abs arg conj power root text2num num2text ex ab ad elseif lineage last celerity sync melt").split(" "));
+fetch("/signet_words").then(r => r.json()).then(r => {      // the bundled Signet's own list, when there is one
+  if (!(r.words || []).length) return;
+  SIG_COMMANDS.clear(); r.words.forEach(w => SIG_COMMANDS.add(w.toLowerCase()));
+  if (typeof renderPoints === "function") renderPoints();
+}).catch(() => {});
 const SIG_FILE = /\.(sig|csv|txt|tsv|json|png|jpe?g|gif)$|!$/;   // a signal (x.sig, or x! for short) or file, not module.port or a parameter
 const SIG_AFFIX = /(\.(?:sta|lta|lle))(?=[.!:]|$)/g;          // case endings, coloured as commands
 const SIG_TOKEN = new RegExp([
@@ -874,7 +926,9 @@ function bindModulePanel(i) {
     refreshModulePanel(p);
   });
   const btn = root.querySelector("button[data-modrun]");
-  if (btn) btn.addEventListener("click", () => { (moduleState.get(p) || {}).active = ""; runModule(p); });
+  if (btn) btn.addEventListener("click", () => { (moduleState.get(p) || {}).active = ""; runFrom(p); });
+  const auto = root.querySelector("button[data-autorun]");
+  if (auto) auto.addEventListener("click", () => setAutorun(p, !p.autorun));
   const brk = root.querySelector("button[data-modbreak]");
   if (brk) brk.addEventListener("click", () => breakModule(p));
   // listen() in a sequence: send the answer
@@ -1062,11 +1116,53 @@ async function runModule(p, pinned) {
   }
 }
 
+// AUTORUN, set on a point: RUN on it runs it, then each later AUTORUN point in turn, while each run completes.
+// A point can't leave AUTORUN while a later AUTORUN point takes its Signals or status (portMap.deps).
+function autorunNeeds(p) {
+  const deps = (portMap && portMap.deps) || {}, i = card.points.indexOf(p);
+  return card.points.slice(i + 1).filter(q => q.autorun && (deps[String(q.seq)] || []).includes(String(p.seq)));
+}
+function setAutorun(p, on) {
+  const st = moduleState.get(p) || {};
+  moduleState.set(p, st);
+  if (!on) {
+    const need = autorunNeeds(p);
+    if (need.length) {
+      st.text = `AUTORUN stays on: point${need.length > 1 ? "s" : ""} ${need.map(q => q.seq).join(", ")} (AUTORUN) take${need.length > 1 ? "" : "s"} this point's Signals`;
+      return refreshModulePanel(p);
+    }
+  }
+  p.autorun = on;
+  st.text = "";
+  refreshModulePanel(p);
+}
+function runFrom(p) {
+  const st = moduleState.get(p) || {};
+  moduleState.set(p, st);
+  const i = card.points.indexOf(p);
+  st.chain = p.autorun ? card.points.slice(i + 1).filter(q => q.autorun && (q.module || "").trim()).map(q => String(q.seq)) : [];
+  runModule(p);
+}
+function runNext(p, status) {
+  const st = moduleState.get(p) || {}, chain = st.chain || [];
+  st.chain = [];
+  if (!chain.length) return;
+  if (status !== "complete") { st.text += ` | AUTORUN stopped: points ${chain.join(", ")} not run`; return refreshModulePanel(p); }
+  const q = card.points.find(x => String(x.seq) === chain[0]);
+  if (!q) return;
+  const qs = moduleState.get(q) || {};
+  moduleState.set(q, qs);
+  qs.chain = chain.slice(1);
+  qs.open = true;
+  renderPoints();
+  runModule(q);
+}
+
 // Every point of the card, for a sequence's run(n) and point parameters.
 function cardPoints() {
   const out = {};
   card.points.forEach(q => { out[q.seq] = {module: (q.module || "").trim(), args: q.args || "", params: q.parameters || [],
-    signals: pointCampaign() ? (q.signals || "") : "", modules: modulesFor(q)}; });
+    signals: pointCampaign() ? (q.signals || "") : "", modules: modulesFor(q), quality: q.quality || "", autorun: !!q.autorun}; });
   return out;
 }
 
@@ -1094,6 +1190,17 @@ function watchRun(p) {
   tick();
 }
 
+// Badges any module wrote for a point (<prefix>-<point>-badge.json), drawn left of its number.
+let pointBadges = {};
+async function loadBadges() {
+  if (!pointCampaign()) return;
+  try {
+    const q = new URLSearchParams({campaign: pointCampaign(), card: card.id});
+    const b = (await (await fetch("/badges?" + q)).json()).badges || {};
+    if (JSON.stringify(b) !== JSON.stringify(pointBadges)) { pointBadges = b; renderPoints(); }
+  } catch (e) {}
+}
+
 function applyRunResult(p, name, r) {
   const st = moduleState.get(p) || {};
   moduleState.set(p, st);
@@ -1101,6 +1208,7 @@ function applyRunResult(p, name, r) {
   st.status = ["complete", "broken"].includes(r.status) ? r.status : "failed";
   st.text = `${st.status.toUpperCase()}${detail ? " (" + detail + ")" : ""}${r.error ? ": " + r.error : ""}`;
   st.output = r.output || "";
+  loadBadges();
   const sig = r.signals || {};
   if ((sig.errors || []).length) st.output += (st.output ? "\n" : "") + "Signals:\n" + sig.errors.join("\n");
   const gone = (sig.deleted || []).length > 0;
@@ -1115,6 +1223,7 @@ function applyRunResult(p, name, r) {
   if ((r.files || []).map(n => attachFile(p, n)).includes(true) || gone) renderPoints();   // files the run wrote for this point
   refreshModulePanel(p);
   if (measureIsOpen(p)) loadMeasure(card.points.indexOf(p));   // new outputs show in Measure
+  runNext(p, st.status);
 }
 
 // Runs this page didn't start (a reload mid-run, another tab, a sequence): checked every few seconds.
@@ -1228,7 +1337,7 @@ function renderPoints() {
       `<span class="thumb-chip">${ICON_IMAGE} ${esc(fn)} <button class="btn mini btn-x" data-rm-img="${esc(fn)}" data-i="${i}">x</button></span>`
     ).join("");
     const fileChips = (p.files || []).map(fn =>
-      `<span class="thumb-chip">${ICON_ATTACH} ${esc(fn)}${canSetLive() ? ` <label class="live-tick" title="live: Signet code anywhere in the campaign can use it"><input type="checkbox" data-live="${esc(fn)}" data-i="${i}"${isLive(p, fn) ? " checked" : ""}>live</label>` : ""} <button class="btn mini btn-x" data-rm-file="${esc(fn)}" data-i="${i}">x</button></span>`
+      `<span class="thumb-chip">${ICON_ATTACH} ${esc(fn.replace(/\.sig$/, "!"))}${canSetLive() ? ` <label class="live-tick" title="live: Signet code anywhere in the campaign can use it"><input type="checkbox" data-live="${esc(fn)}" data-i="${i}"${isLive(p, fn) ? " checked" : ""}>live</label>` : ""} <button class="btn mini btn-x" data-rm-file="${esc(fn)}" data-i="${i}">x</button></span>`
     ).join("");
     // Ticket is offered on CAUTION/FAIL (a verdict), not on flagged,
     // which is just a "pay attention here" highlight independent of pass/fail.
@@ -1236,6 +1345,7 @@ function renderPoints() {
     const feed = feedFile(p), last = i === card.points.length - 1;
     div.innerHTML = `
       <div class="pt-head">
+        <span class="badges">${(pointBadges[p.seq] || []).map(b => `<span class="badge b-${esc(b.color)}">${esc(b.text)}</span>`).join("")}</span>
         <input class="seq" data-i="${i}" data-f="seq" value="${esc(p.seq)}">
         ${locked ? '<span class="lock-tag">🔒 locked</span>' : ""}
         <div class="pt-btns">
@@ -1372,6 +1482,7 @@ function renderPoints() {
       renderPoints();
     });
   });
+  renderPlotPoints(list);
 }
 
 function esc(s) { return (s??"").toString().replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;"); }
@@ -1555,13 +1666,34 @@ function normalizeCard(c) {
     if (!("observed" in p)) p.observed = "";
     delete p.usb_port; delete p.measure_command; delete p.measurements;   // retired Measure fields
     if (!p.parameters) p.parameters = [];
-    if (typeof p.signals !== "string") p.signals = "";
-    delete p.autorun;   // retired: sequences always wait for RUN
+    p.signals = typeof p.signals === "string" ? sigUpgrade(p.signals) : "";
+    p.autorun = p.autorun === true;   // RUN here runs the later AUTORUN points too
     if (!p.runs || typeof p.runs !== "object") p.runs = {};   // module stem -> last run status
     if (typeof p.module !== "string") p.module = "";
     if (typeof p.args !== "string") p.args = "";
   });
   return c;
+}
+// Garnet opens a card written for Signet before 26.b.0.1.9.9 in today's spelling: x.sig in code becomes x!, and a
+// Finnish case ending becomes its Latin prefix (m.output.sta! -> ex m.output!). Text and comments are kept. Deneb drops this.
+const SIG_LATIN = {sta: "ex", lta: "ab", lle: "ad"};
+function sigUpgrade(code) {
+  return code.split("\n").map(line => {
+    let out = "", i = 0, q = "";
+    while (i < line.length) {
+      if (!q && line[i] === "#") { out += line.slice(i); break; }
+      let j = i;
+      while (j < line.length && (q ? line[j] !== q : !"'\"#".includes(line[j]))) j++;
+      let part = line.slice(i, j);
+      if (!q) part = part.replace(/([$\w:-]+(?:\.[\w-]+)*?)\.(sta|lta|lle)((?:\.[\w-]+)*?)(\.sig\b|!)?(?![\w.])/g,
+          (m, a, e, b, end) => `${SIG_LATIN[e]} ${a}${b}${end || ""}`)
+        .replace(/([\w:-]+(?:\.[\w-]+)+)\.sig\b/g, "$1!");
+      out += part;
+      if (j < line.length && (q || line[j] !== "#")) { q = q ? "" : line[j]; out += line[j]; j++; }
+      i = j;
+    }
+    return out;
+  }).join("\n");
 }
 function loadCardIntoUI(c) {
   card = normalizeCard(c);
@@ -1636,7 +1768,7 @@ const _loadFile = new URLSearchParams(window.location.search).get("load");
 if (_loadFile) {
   fetch("/load?file=" + encodeURIComponent(_loadFile))
     .then(r => { if (!r.ok) throw new Error("not found"); return r.json(); })
-    .then(c => { loadCardIntoUI(c); return attachExistingFiles(); })
+    .then(c => { loadCardIntoUI(c); loadBadges(); return attachExistingFiles(); })
     .catch(() => { document.getElementById("m-id").value = _loadFile.replace(/\.test$/, ""); });
 }
 

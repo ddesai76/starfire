@@ -2,8 +2,8 @@
 #
 # starfi.sh:      BUILD AND RUN LAUNCHER (LINUX)
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-10-23
-# VERSION:        0.3.0
+# UPDATED:        2026-12-09
+# VERSION:        0.4.0
 
 # Builds the Linux binary `starfire` (via PyInstaller) into a dist folder, and/or runs it.
 # The default dist folder is dist/.
@@ -28,6 +28,8 @@
 #   --new NAME        Build into a new dist folder called NAME; needs --build or --all
 #                     (alone it stops with "New dist requires build"); --clean has no effect with it
 #   --install-desktop [ICON]   Add an application-menu entry (with --build or --all; default static/assets/icon.png, optional)
+#   --appimage        Also package the build as DIST/Starfire-x86_64.AppImage (with --build or --all; uses appimagetool,
+#                     from the PATH or downloaded). Modules sit beside the .AppImage, as beside the binary
 #
 # Typical usages:
 #   * Run from an existing dist:               bash starfi.sh
@@ -43,7 +45,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-USAGE="Usage: $0 [--build | --all] [--clean] [--new NAME] [--install-desktop [path-to-icon-image]]"
+USAGE="Usage: $0 [--build | --all] [--clean] [--new NAME] [--install-desktop [path-to-icon-image]] [--appimage]"
 
 DIST="dist"
 BUILD=0
@@ -52,11 +54,13 @@ CLEAN=0
 NEW=0
 ICON=""
 INSTALL=0
+APPIMAGE=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --build) BUILD=1; shift ;;
     --all) BUILD=1; RUN=1; shift ;;
     --clean) CLEAN=1; shift ;;
+    --appimage) APPIMAGE=1; shift ;;
     --new)
       shift
       if [ $# -eq 0 ] || [ "${1#--}" != "$1" ]; then
@@ -107,7 +111,7 @@ if [ "$BUILD" -eq 1 ]; then
   fi
 
   missing=()
-  for f in starfire.py static/starfire.css static/test.html static/campaign.html static/system.html; do
+  for f in starfire.py static/starfire.css static/test.html static/campaign.html static/system.html static/plot.html static/plotly.min.js; do
     [ -f "$f" ] || missing+=("$f")
   done
   if [ "${#missing[@]}" -gt 0 ]; then
@@ -155,6 +159,30 @@ if [ "$BUILD" -eq 1 ]; then
 
   echo
   echo "Built: $DIST/starfire ($JIRA_NOTE)"
+
+  if [ "$APPIMAGE" -eq 1 ]; then
+    APPDIR="$WORKDIR/Starfire.AppDir"
+    mkdir -p "$APPDIR/usr/bin"
+    cp "$DIST/starfire" "$APPDIR/usr/bin/starfire"
+    printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/starfire" "$@"\n' > "$APPDIR/AppRun"
+    chmod +x "$APPDIR/AppRun"
+    printf '[Desktop Entry]\nType=Application\nName=STARFIRE\nExec=starfire\nIcon=starfire\nTerminal=false\nCategories=Development;\n' \
+      > "$APPDIR/starfire.desktop"
+    if [ -f static/assets/icon.png ]; then
+      cp static/assets/icon.png "$APPDIR/starfire.png"
+    else
+      printf '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="10" fill="#080908"/><text x="32" y="44" font-family="sans-serif" font-size="36" font-weight="700" text-anchor="middle" fill="#00A3E0">S</text></svg>\n' \
+        > "$APPDIR/starfire.svg"
+    fi
+    TOOL="$(command -v appimagetool || true)"
+    if [ -z "$TOOL" ]; then
+      TOOL="$WORKDIR/appimagetool"
+      curl -fsSL -o "$TOOL" https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage
+      chmod +x "$TOOL"
+    fi
+    APPIMAGE_EXTRACT_AND_RUN=1 ARCH=x86_64 "$TOOL" --no-appstream "$APPDIR" "$DIST/Starfire-x86_64.AppImage" >/dev/null
+    echo "Built: $DIST/Starfire-x86_64.AppImage"
+  fi
 
   if [ "$INSTALL" -eq 1 ]; then
     BINARY="$(realpath "$DIST/starfire")"
@@ -209,8 +237,8 @@ EOF
     echo "Working directory: $RUNDIR"
     echo "Binary:            $BINARY"
   fi
-elif [ "$INSTALL" -eq 1 ]; then
-  echo "--install-desktop only works with --build or --all" >&2
+elif [ "$INSTALL" -eq 1 ] || [ "$APPIMAGE" -eq 1 ]; then
+  echo "--install-desktop and --appimage only work with --build or --all" >&2
   exit 1
 fi
 

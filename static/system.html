@@ -3,15 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>Starfire -- system</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/starfire.css">
 <script>   // the theme last set in the campaign sidebar: dark, mono (B/W), retro or nvis (an older "light" counts as mono)
   const applyTheme = v => {     // retro and nvis are mono with another ink and paper
     const r = document.documentElement.dataset;
-    v = v === "light" ? "mono" : v;
-    if (["mono", "retro", "nvis"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
+    v = v === "light" ? "mono" : v === "garnet" && !("garnet" in r) ? "dark" : v;
+    if (["mono", "retro", "nvis", "garnet"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
     else { delete r.theme; delete r.ink; }
   };
   try { applyTheme(localStorage.getItem("starfire-theme")); } catch (e) {}
@@ -34,8 +31,10 @@
   <button class="btn" id="refreshBtn">refresh</button>
   <button class="btn" id="printBtn">print / pdf</button>
   <button class="btn" id="pngBtn">export .png</button>
-  <button class="btn" id="sysBtn">export system file</button>
+  <button class="btn" id="sysBtn">export .sfx</button>
+  <label class="hint" id="sourcesBox" style="display:flex;gap:6px;align-items:center" title="put each module&#39;s source in the System file too, for Skeira"><input type="checkbox" id="sourcesTick" style="width:auto"> with sources</label>
   <button class="btn" id="appendBtn" style="display:none">+ append</button>
+  <span id="extBtns"></span>
 </div>
 <div class="sy-legend">
   <div><i class="box"></i>module not run</div>
@@ -84,7 +83,7 @@ async function input() {
   return {card: await res.json(), campaign: params.get("campaign") || "", live};
 }
 
-// A System opened from a saved .sys file: the graph as exported, redrawn by the server. Not live.
+// A System opened from a saved file (.sfx, .sgx, .skx or an old .sys): redrawn by the server. Not live.
 const imported = params.get("import");
 
 async function refresh() {
@@ -99,7 +98,7 @@ async function refresh() {
       if (!res.ok) throw new Error(graph.error || res.status);
       values = {};
       draw();
-      st.textContent = "Opened from a .sys file: the diagram as it was exported, not updated by later runs.";
+      st.textContent = "Opened from a System file: the diagram as it was exported, not updated by later runs.";
       return;
     }
     const inp = await input();
@@ -159,7 +158,7 @@ async function showValue(i) {
   document.querySelectorAll(".sy-link.sel").forEach(el => el.classList.remove("sel"));
   document.querySelector(`.sy-link[data-line="${i}"]`)?.classList.add("sel");
   box.hidden = false;
-  if (imported) { box.innerHTML = `<div class="sy-value-head">${esc(l.source)}</div><div class="hint">A .sys file holds no values.</div>`; return; }
+  if (imported) { box.innerHTML = `<div class="sy-value-head">${esc(l.source)}</div><div class="hint">A System file holds no values.</div>`; return; }
   if (!l.file) { box.innerHTML = `<div class="sy-value-head">${esc(l.source)}</div><div class="hint">No value to show.</div>`; return; }
   if (!l.file.endsWith(".sig")) { box.innerHTML = `<div class="sy-value-head">${esc(l.source)}</div><div>File: ${esc(l.file)}</div>`; return; }
   try {
@@ -214,17 +213,55 @@ function exportPng() {
 document.getElementById("refreshBtn").addEventListener("click", refresh);
 document.getElementById("printBtn").addEventListener("click", () => window.print());
 document.getElementById("pngBtn").addEventListener("click", () => graph && exportPng());
-document.getElementById("sysBtn").addEventListener("click", () =>
-  graph && download(new Blob([JSON.stringify(graph, (k, v) => k === "svg" || k === "signals" ? undefined : v, 1) + "\n"],
-                            {type: "application/json"}), fileName("sys")));
+document.getElementById("sysBtn").addEventListener("click", async () => {
+  const st = document.getElementById("status");
+  try {
+    const body = Object.assign({sources: document.getElementById("sourcesTick").checked}, await input());
+    const res = await fetch("/export/sfx", {method: "POST", body: JSON.stringify(body)});
+    const sx = await res.json();
+    if (!res.ok) throw new Error(sx.error || res.status);
+    download(new Blob([JSON.stringify(sx, null, 1) + "\n"], {type: "application/json"}), fileName("sfx"));
+  } catch (err) {
+    st.textContent = `Can't export the System file: ${err.message || err}`;
+  }
+});
 // In a campaign's SY tab: + append adds this System to the campaign report, while its SR tab is open.
 window.setAppendVisible = on => { document.getElementById("appendBtn").style.display = on && !imported ? "" : "none"; };
 try { window.setAppendVisible(!imported && window.parent !== window && window.parent.srIsOpen && window.parent.srIsOpen()); } catch (e) {}
-if (imported) document.getElementById("refreshBtn").style.display = "none";
+if (imported) document.getElementById("refreshBtn").style.display = document.getElementById("sysBtn").style.display =
+  document.getElementById("sourcesBox").style.display = "none";
 document.getElementById("appendBtn").addEventListener("click", () => {
   if (graph) document.getElementById("status").textContent = window.parent.srAppend({type: "system", card: graph.card});
 });
+// Open in <name>: each extension this campaign ticked that opens a System file gets this card's .sfx.
+async function renderExtensions() {
+  const box = document.getElementById("extBtns");
+  box.innerHTML = "";
+  if (imported) return;
+  let used = [];
+  try { used = window.parent.getUsedExtensions(); } catch (e) { return; }
+  if (!used.length) return;
+  let exts = [];
+  try { exts = (await (await fetch("/extensions")).json()).extensions || []; } catch (e) { return; }
+  exts.filter(x => x.opens === "sfx" && used.includes(x.id)).forEach(x => {
+    const b = document.createElement("button");
+    b.className = "btn";
+    b.textContent = `open in ${x.name}`;
+    b.addEventListener("click", async () => {
+      const st = document.getElementById("status");
+      try {
+        const res = await fetch("/launch_extension", {method: "POST", body: JSON.stringify(Object.assign({id: x.id}, await input()))});
+        const r = await res.json();
+        if (!res.ok) throw new Error(r.error || res.status);
+        st.textContent = `Opened ${r.file} in ${r.launched}.`;
+      } catch (err) { st.textContent = `Can't open it in ${x.name}: ${err.message || err}`; }
+    });
+    box.appendChild(b);
+  });
+}
+window.renderExtensions = renderExtensions;
 refresh();
+renderExtensions();
 </script>
 </body>
 </html>

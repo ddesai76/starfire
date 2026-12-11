@@ -1,0 +1,99 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Starfire -- plot</title>
+<link rel="stylesheet" href="/static/starfire.css">
+<script>   // the theme last set in the campaign sidebar: dark, mono (B/W), retro or nvis (an older "light" counts as mono)
+  const applyTheme = v => {     // retro and nvis are mono with another ink and paper
+    const r = document.documentElement.dataset;
+    v = v === "light" ? "mono" : v === "garnet" && !("garnet" in r) ? "dark" : v;
+    if (["mono", "retro", "nvis", "garnet"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
+    else { delete r.theme; delete r.ink; }
+  };
+  try { applyTheme(localStorage.getItem("starfire-theme")); } catch (e) {}
+  addEventListener("storage", e => { if (e.key === "starfire-theme") { applyTheme(e.newValue); redraw(); } });
+</script>
+<script src="/static/plotly.min.js"></script>
+<script src="/static/plot.js"></script>
+</head>
+<body class="editor-doc system-doc">
+<div id="panels"><div class="panel active split">
+<div class="report-side">
+<div class="side-title"><h1>STARFIRE</h1><div class="sub">Plot</div></div>
+<div class="report-box"><div class="report-for" id="name"></div></div>
+<div class="side-btns">
+  <button class="btn" id="exportBtn">export .html</button>
+  <button class="btn" id="printBtn">print / pdf</button>
+</div>
+<div id="status" class="hint"></div>
+</div>
+<div class="side-main"><div class="side-inner"><div id="page" class="pl-page"></div></div></div>
+</div></div>
+<script>
+// A PL- tab: one plot point's page, drawn by Signet's plot.js and redrawn whenever a Signal it reads changes.
+const params = new URLSearchParams(location.search);
+const card = params.get("card") || "", point = params.get("point") || "";
+let last = null, stamp = "";
+
+// Starfire's theme as plot.js names it; a theme= on a plot() line wins
+function starfireTheme() {
+  const r = document.documentElement.dataset;
+  return r.theme !== "mono" ? "Dark" : ({retro: "Retro", nvis: "NVIS", garnet: "Garnet"})[r.ink] || "B/W";
+}
+let saved = null;    // the card's saved file, when its tab isn't open
+async function input() {
+  try { if (window.parent !== window && window.parent.getSystemInput) { const r = window.parent.getSystemInput(card); if (r) return r; } } catch (e) {}
+  if (!saved) {
+    const res = await fetch("/load?file=" + encodeURIComponent(card.replace(/[^A-Za-z0-9._-]/g, "_") + ".test"));
+    if (!res.ok) return null;
+    saved = {card: await res.json(), campaign: params.get("campaign") || "", live: []};
+  }
+  return saved;
+}
+async function fetchPage(values) {
+  const inp = await input();
+  if (!inp) throw new Error(`${card} isn't open: open its tab`);
+  const res = await fetch("/plot_page", {method: "POST", body: JSON.stringify(Object.assign({point, values}, inp))});
+  const r = await res.json();
+  if (!res.ok) throw new Error(r.error || res.status);
+  return r;
+}
+function redraw() {
+  if (!last) return;
+  const t = (last.page.lines.find(l => l.theme) || {}).theme || starfireTheme();
+  drawPage(document.getElementById("page"), last.page, last.values || {}, t);
+}
+async function poll() {
+  const st = document.getElementById("status");
+  try {
+    const r = await fetchPage(false);
+    document.getElementById("name").textContent = `${r.seq} ${r.name}: ${r.title}`;
+    if (r.stamp !== stamp || !last) {
+      last = await fetchPage(true);
+      stamp = last.stamp;
+      redraw();
+    }
+    st.textContent = r.waiting.length ? `Waiting for ${r.waiting.join(", ")}` : "";
+  } catch (err) {
+    st.textContent = `Can't draw the plot: ${err.message || err}`;
+  }
+  setTimeout(poll, 1000);
+}
+poll();
+
+document.getElementById("printBtn").addEventListener("click", () => print());
+document.getElementById("exportBtn").addEventListener("click", async () => {
+  const st = document.getElementById("status");
+  try {
+    const res = await fetch("/export/plot", {method: "POST", body: JSON.stringify(Object.assign({point, theme: starfireTheme()}, await input()))});
+    if (!res.ok) throw new Error((await res.json()).error || res.status);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(await res.blob());
+    a.download = `${(last && last.title) || "plot"}.html`.replace(/[^A-Za-z0-9._-]/g, "_");
+    a.click();
+  } catch (err) { st.textContent = `Export failed: ${err.message || err}`; }
+});
+</script>
+</body>
+</html>

@@ -2,8 +2,8 @@
 
 # regress.py:     STARFIRE REGRESSION SUITE (LINUX AND WINDOWS, SOURCE OR BINARY)
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-11-23
-# VERSION:        4.6.3 (BELLATRIX)
+# UPDATED:        2026-12-09
+# VERSION:        5.0.0 (GARNET)
 #
 
 """
@@ -18,6 +18,7 @@ Standard library only.
 
 import json
 import math
+import re
 import os
 import shutil
 import socket
@@ -70,7 +71,25 @@ signals.wave = Series([math.sin(2 * math.pi * k / 100) for k in range(100)], "ti
 from signet import signals, Series
 signals.s2 = Series([signals.k1 * a for a in signals.s1.values], signals.s1.domain, x=signals.s1.x)
 """,
+    # Garnet: a text input, for 10:status!
+    "verdict.py": """# signet: in text::v, out text::w
+from signet import signals
+signals.w = signals.v
+""",
+    # An extension, found by its manifest and never listed as a module; another for an interface Starfire doesn't know
+    "probe.py": """import os, sys
+open(os.path.join(os.getcwd(), "probe-ran.txt"), "w").write("|".join(sys.argv[1:]))
+""",
+    "probe.starfire.json": '{"extension": 1, "name": "Probe", "run": "probe.py", "opens": "campaign"}\n',
+    "later.starfire.json": '{"extension": 2, "name": "Later", "run": "probe.py", "opens": "none"}\n',
     "notes.txt": "not a module\n",
+    # Garnet plots: a series and a note to draw
+    "sine.py": """# signet: in float::k, out series::time::float::y, out text::note
+from signet import signals, Series
+signals.y = Series([k * signals.k for k in range(5)], "time", start=0.0, step=0.5)
+signals.note = "gain k"
+""",
+    "tool.py": "print('a helper, not a module')\n",
     "wiring.sg": "# a wiring script, kept out of the module list by .starfireignore\nrun(emit)\n",
     ".starfireignore": "# not modules\nwiring.sg\n",
 }
@@ -244,6 +263,94 @@ def ports_not_found(sf):
     rows = {r["seq"]: r for r in m["points"]}
     expect(rows["10"]["ports"] is None and rows["20"]["ports"], f"ports: {rows}")
     expect(m.get("modules_dir"), "no modules_dir for the not-found message")
+
+
+# ---- Garnet (5.0.0) ----
+
+@case
+def status_signal(sf):
+    pts = {"10": {"quality": "pass"}, "20": {"module": "verdict.py"}}
+    r = sf.run("verdict.py", 20, "connect(10:status!, verdict.v)", points=pts)
+    expect(r.get("status") == "complete", f"verdict.py: {r.get('status')} {r.get('error', '')}")
+    expect(sig(sf, f"{CAMP}-{CARD}-20-verdict.w.sig").get("text") == '"PASS"', "10:status! didn't pass PASS")
+    expect(os.path.isfile(os.path.join(sf.cwd, f"{CAMP}-{CARD}-10-status.sig")), "no status Signal written")
+    r = sf.run("verdict.py", 20, "connect(10:status!, verdict.v)", points={"10": {}, "20": {"module": "verdict.py"}})
+    expect(r.get("status") == "failed" and "point 10 has no quality yet" in r.get("error", ""), f"no quality: {r}")
+
+
+@case
+def system_operator_points(sf):
+    card = {"id": CARD, "points": [{"seq": 10, "quality": "PASS"}, {"seq": 15, "signals": "connect(12.0, 20:v)"},
+                                   {"seq": 20, "module": "verdict.py", "signals": "connect(10:status!, verdict.v)"}]}
+    g = sf.post("/system_graph", {"card": card, "campaign": CAMP, "live": []})
+    ops = sorted(b["label"] for b in g["boxes"] if b["kind"] == "operator")
+    expect(ops == ["10:operator", "15:operator"] and len(g["lines"]) == 2 and not g["errors"], f"operator points: {ops} {g['errors']}")
+
+
+@case
+def system_files(sf):
+    card = {"id": CARD, "points": [{"seq": 10, "module": "emit.py"}, {"seq": 20, "module": "double.sg", "signals": "connect(10:emit.value!, double.x)"}]}
+    st, sx = sf.req("/export/sfx", {"card": card, "campaign": CAMP, "live": []})
+    expect(st == 200 and sx.get("format") == "0.0.1" and sx["modules"]["emit"]["file"] == "emit.py"
+           and len(sx["modules"]["emit"]["sha256"]) == 64 and "boxes" in sx.get("starfire", {}), f".sfx: {st} {sx}")
+    st, g = sf.req("/system_view", sx)
+    expect(st == 200 and "<svg" in g.get("svg", "") and not g["errors"], f".sfx opens: {st} {g.get('errors')}")
+    g = sf.post("/system_graph", {"card": dict(card, points=card["points"] + [{"seq": 30, "signals": "connect(TC-077-10:gone.x!, double.x)"}]),
+                                  "campaign": CAMP, "live": [{"card": CARD, "point": "10", "file": f"{CAMP}-{CARD}-10-emit.value.sig"}]})
+    shown = [l["source"] for l in g["lines"]] + [b["label"] for b in g["boxes"]] + g["errors"] + [p["port"] for b in g["boxes"] for p in b["outputs"]]
+    expect(not any(".sig" in t for t in shown) and any(t.endswith("!") for t in shown), f"the System view shows Signals with !: {shown}")
+    bare = {k: v for k, v in sx.items() if k != "starfire"}           # a Signet .sgx: drawn from its connections
+    st, g = sf.req("/system_view", bare)
+    expect(st == 200 and {b["label"] for b in g["boxes"]} >= {"emit", "double"}, f".sgx opens: {st} {g}")
+    old = sf.post("/system_graph", {"card": card, "campaign": CAMP, "live": []})
+    st, g = sf.req("/system_view", {k: v for k, v in old.items() if k not in ("svg", "signals")})
+    expect(st == 200 and "<svg" in g.get("svg", ""), f"an old .sys still opens: {st}")
+    st, g = sf.req("/system_view", {"format": "?"})
+    expect(st == 400, "a stray file opened")
+
+
+@case
+def signals_box_words(sf):
+    w = set(sf.get("/signet_words")["words"])
+    expect({"connect", "proper", "exp", "status", "sync"} <= w and "while" not in w, f"words: {len(w)}")
+
+
+@case
+def run_manifest(sf):
+    if not getattr(sf, "emit", None):
+        raise Skip("needs signal_between_points")
+    with open(os.path.join(sf.cwd, f"{CAMP}-{CARD}-20-double.run.json"), encoding="utf-8") as f:
+        m = json.load(f)
+    expect(m["module"]["file"] == "double.sg" and len(m["module"]["sha256"]) == 64 and "x" in m["inputs"]
+           and list(m["outputs"]) == [f"{CAMP}-{CARD}-20-double.y.sig"] and m["status"] == "complete", f"run manifest: {m}")
+
+
+@case
+def badges(sf):
+    with open(os.path.join(sf.cwd, f"{CAMP}-{CARD}-10-badge.json"), "w", encoding="utf-8") as f:
+        f.write('{"text": "Verified", "color": "green"}')
+    with open(os.path.join(sf.cwd, f"{CAMP}-{CARD}-10-ledger.badge.json"), "w", encoding="utf-8") as f:
+        f.write('{"text": "a very long badge text", "color": "chartreuse"}')
+    b = sf.get(f"/badges?campaign={CAMP}&card={CARD}")["badges"]
+    expect(b.get("10") == [{"text": "Verified", "color": "green"}, {"text": "a very long ", "color": "blue"}], f"badges: {b}")
+
+
+@case
+def extensions(sf):
+    ex = sf.get("/extensions")["extensions"]
+    expect([e["name"] for e in ex] == ["Probe"] and ex[0]["opens"] == "campaign", f"extensions: {ex}")
+    expect("probe.py" not in sf.get("/list_modules")["modules"], "an extension is listed as a module")
+    st, r = sf.req("/launch_extension", {"id": "probe", "campaign": CAMP})
+    expect(st == 200 and r.get("launched") == "Probe", f"launch: {st} {r}")
+    ran = os.path.join(sf.cwd, "probe-ran.txt")
+    for _ in range(40):
+        if os.path.isfile(ran):
+            break
+        time.sleep(0.25)
+    same = lambda a, b: os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+    expect(os.path.isfile(ran) and same(open(ran, encoding="utf-8").read(), sf.cwd), "the extension didn't get the campaign folder")
+    st, r = sf.req("/launch_extension", {"id": "later"})
+    expect(st == 400, "an extension of an unknown interface launched")
 
 
 @case
@@ -427,6 +534,129 @@ def modules_beside_binary(sf):
         expect(two.get("/list_modules")["modules"] == ["emit.py"], "modules beside the binary")
     finally:
         two.stop()
+
+
+# ---- Garnet (5.0.0) ----
+PLOTCARD = "TC-090"
+
+
+def _plot_card(extra=""):
+    return {"id": PLOTCARD, "points": [
+        {"seq": 10, "module": "sine.py", "signals": "connect(2.0, sine.k)\nplot(sine.y!, [title='Gain', label='y'])\nplot(sine.note!, [title='Gain'])"},
+        {"seq": 20, "module": "wave.py", "signals": "plot(20:wave.wave!)" + extra}]}
+
+
+@case
+def plot_points(sf):
+    cp = sf.post("/card_plots", {"card": _plot_card()})
+    pts = [(p["seq"], p["name"], p["title"], [l["line"] for l in p["lines"]]) for p in cp["points"]]
+    expect(pts == [("30", "plot-1", "Gain", [2, 3]), ("40", "plot-2", PLOTCARD, [1])], f"plot points {pts}")
+    one = sf.post("/card_plots", {"card": {"id": PLOTCARD, "points": _plot_card()["points"][:1]}})["points"]
+    expect([(p["seq"], p["name"]) for p in one] == [("20", "plot")], f"one page: {one}")
+    seq = sf.post("/card_plots", {"card": {"id": PLOTCARD, "points": [{"seq": 10, "signals": "run(20)\nplot(20:x!)"}]}})
+    expect(seq["errors"] == ["point 10: plot can't be in a sequence"], f"sequence: {seq}")
+
+
+@case
+def plot_page_own_card(sf):
+    card = _plot_card()
+    before = sf.post("/plot_page", {"card": card, "campaign": CAMP, "live": [], "point": "30"})
+    expect(not before["ready"] and before["waiting"] == ["sine.y!", "sine.note!"], f"before the run: {before}")
+    pts = {str(p["seq"]): {"module": p["module"], "signals": p["signals"], "modules": ["sine.py", "wave.py"]} for p in card["points"]}
+    r = sf.run("sine.py", 10, card["points"][0]["signals"], card=PLOTCARD, points=pts)
+    expect(r.get("status") == "complete", f"a box plotting its own outputs runs: {r.get('status')} {r.get('error', '')}")
+    pg = sf.post("/plot_page", {"card": card, "campaign": CAMP, "live": [], "point": "30", "values": True})
+    vals = list(pg.get("values", {}).values())
+    expect(pg["ready"] and not pg["waiting"] and len(vals) == 2 and {"gain k"} <= {v["value"] for v in vals if v["type"] == "text"},
+           f"found by name, not ticked live: {pg}")
+    time.sleep(1.1)
+    sf.run("sine.py", 10, card["points"][0]["signals"], card=PLOTCARD, points=pts)
+    again = sf.post("/plot_page", {"card": card, "campaign": CAMP, "live": [], "point": "30"})
+    expect(again["stamp"] != pg["stamp"], "the stamp didn't change on a new run")
+    st, html = sf.req("/export/plot", {"card": card, "campaign": CAMP, "live": [], "point": "30", "theme": "NVIS"}, raw=True)
+    expect(st == 200 and b"drawPage(document.getElementById" in html and b"gain k" in html and b"<script src=" not in html,
+           "the exported page isn't self-contained")
+    g = sf.post("/system_graph", {"card": card, "campaign": CAMP, "live": []})
+    pb = [b for b in g["boxes"] if b["kind"] == "plot"]
+    expect([b["label"] for b in pb] == ["30:plot-1", "40:plot-2"] and [p["port"] for p in pb[0]["inputs"]] == ["sine.y!", "sine.note!"],
+           f"System view plot nodes: {pb}")
+    live = live_of(r, 10, PLOTCARD)            # own Signals ticked live as well: found once, not twice
+    lp = sf.post("/plot_page", {"card": card, "campaign": CAMP, "live": live, "point": "30"})
+    expect(lp["ready"] and not lp["waiting"], f"own Signals ticked live: {lp}")
+    g = sf.post("/system_graph", {"card": card, "campaign": CAMP, "live": live})
+    miss = [b["label"] for b in g["boxes"] if b["kind"] == "missing"]
+    expect(miss == ["20:wave.wave!"], f"own Signals ticked live show as missing in the System view: {miss}")
+
+
+@case
+def static_offline(sf):
+    st, js = sf.req("/static/plot.js", raw=True)
+    expect(st == 200 and b"function plotFigure" in js, "plot.js isn't Signet's renderer")
+    for f, kind in (("/static/plot.js", "text/javascript"), ("/static/plotly.min.js", "text/javascript"),
+                    ("/static/fonts/b612-mono-latin-400-normal.woff2", "font/woff2")):
+        r = urllib.request.urlopen(f"http://localhost:{sf.port}{f}", timeout=60)
+        expect(r.headers.get_content_type() == kind, f"{f} served as {r.headers.get_content_type()}")
+    for page in ("/", "/test", "/system", "/plot", "/static/starfire.css"):
+        body = sf.req(page, raw=True)[1].decode("utf-8", "replace")
+        expect(not re.search(r"(src|href)=[\"']https?://|url\([\"']?https?://|@import", body), f"{page} loads from the network")
+    expect(sf.req("/static/../starfire.py", raw=True)[0] == 404, "static served a file outside static/")
+
+
+@case
+def autorun_points(sf):
+    pts = [{"seq": 10, "module": "src.sg", "signals": ""},
+           {"seq": 20, "module": "double.sg", "signals": "connect(10:src.k1!, double.x)"},
+           {"seq": 30, "module": "verdict.py", "signals": "connect(20:status!, verdict.v)"}]
+    deps = sf.post("/port_map", {"points": pts}).get("deps", {})
+    expect(deps.get("20") == ["10"] and deps.get("30") == ["20"], f"AUTORUN dependencies: {deps}")
+    seq = {"10": {"module": "emit.py", "signals": "", "modules": ["emit.py"], "autorun": True},
+           "15": {"module": "", "signals": "echo(autorun)\nrun(10)\nfinish", "autorun": True}}
+    r = sf.post("/run_module", {"module": "emit.py", "card": "TC-091", "point": "15", "campaign": CAMP,
+                                "signals": seq["15"]["signals"], "live": [], "points": seq, "modules": ["emit.py"]})
+    expect(r.get("status") == "running", f"sequence: {r}")
+    out = sf.finish("15", "TC-091", limit=30)
+    expect("autorun = true" in json.dumps(out), f"autorun in a sequence is its point's AUTORUN: {json.dumps(out)[:900]}")
+    sf.post("/break_module", {"card": "TC-091", "point": "15"})
+
+
+@case
+def excluded_modules(sf):
+    files = {f["name"]: f["excluded"] for f in sf.get("/module_files")["files"]}
+    expect(files.get("wiring.sg") is True and files.get("tool.py") is False, f"module files: {files}")
+    sf.post("/exclude_module", {"name": "tool.py", "excluded": True})
+    expect("tool.py" not in sf.get("/list_modules")["modules"], "exclude didn't take tool.py out")
+    sf.post("/exclude_module", {"name": "tool.py", "excluded": False})
+    expect("tool.py" in sf.get("/list_modules")["modules"], "include didn't bring it back")
+    with open(os.path.join(sf.mods, ".starfireignore"), encoding="utf-8") as f:
+        expect("wiring.sg" in f.read(), "a hand-written line was lost")
+
+
+@case
+def sfx_sources_and_verify(sf):
+    card = {"id": "TC-092", "points": [{"seq": 10, "module": "scale.py", "signals": "connect(2.0, scale.x)"}]}
+    sx = sf.post("/export/sfx", {"card": card, "campaign": CAMP, "live": [], "sources": True})
+    expect("scale" in sx.get("sources", {}) and "signals.y" in sx["sources"]["scale"], f"sources: {list(sx)}")
+    expect("sources" not in sf.post("/export/sfx", {"card": card, "campaign": CAMP, "live": []}), "sources without the tick")
+    r = sf.run("scale.py", 10, "connect(2.0, scale.x)", card="TC-092")
+    expect(r.get("status") == "complete", f"scale.py: {r.get('status')}")
+    st, html = sf.req("/export/report/print", {"card": card, "campaign": CAMP}, raw=True)
+    html = html.decode()
+    v = sf.post("/verify_report", {"html": html})
+    expect(v["sha256"] == "matches" and v["manifests"] >= 1 and v["validate"] == "not checked", f"verify: {v}")
+    v = sf.post("/verify_report", {"html": html.replace("Test points", "Test p0ints", 1)})
+    expect(v["sha256"] == "changed", f"an edited report: {v}")
+
+
+@case
+def garnet_flag(sf):
+    proj = tempfile.mkdtemp(prefix="garnet-")
+    two = Starfire(sf.cmd + ["--garnet"], proj)
+    try:
+        expect(b"<html data-garnet>" in two.req("/", raw=True)[1], "--garnet doesn't mark the pages")
+    finally:
+        two.stop()
+    expect(b"data-garnet" not in sf.req("/", raw=True)[1], "garnet without --garnet")
+    expect(b"--garnet" not in subprocess.run(sf.cmd + ["--help"], capture_output=True).stdout, "--garnet in --help")
 
 
 def main():

@@ -2,8 +2,8 @@
 
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-11-22
-# VERSION:        4.6.3 (BELLATRIX)
+# UPDATED:        2026-12-09
+# VERSION:        5.0.0 (GARNET)
 #
 
 """
@@ -23,6 +23,7 @@ import binascii
 import csv
 import errno
 import fnmatch
+import hashlib
 import io
 import json
 import math
@@ -32,6 +33,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -82,6 +84,7 @@ class TestPoint:
     runs: dict = field(default_factory=dict)         # module stem -> last run status
     module: str = ""                                 # the module the point runs, and its arguments
     args: str = ""
+    autorun: bool = False                            # RUN on an AUTORUN point runs the later AUTORUN points too
 
 
 def _normalize_pair_list(items: list, width: int) -> list:
@@ -250,9 +253,6 @@ def export_print_html(card: TestCard, host: str = "localhost") -> str:
 """
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{_h(card.id)} -- {_h(card.title)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="http://{host}/static/starfire.css"></head>
 <body class="print-doc">
 <h1>{_h(card.title)}</h1>
@@ -323,6 +323,7 @@ class Campaign:
     # The campaign report (SR-xxx), once built: {"items": [section | vcrm | report | system, ...]}.
     campaign_report: dict = None
     live: list = field(default_factory=list)            # [{card, point, file}] Signet code can connect
+    extensions: list = field(default_factory=list)      # ids of the extensions this campaign uses (ticked in its EX tab)
 
     @staticmethod
     def from_dict(d: dict) -> "Campaign":
@@ -798,9 +799,6 @@ def export_campaign_print_html(camp: Campaign, host: str = "localhost") -> str:
     )
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{h(camp.id)} -- {h(camp.title)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="http://{host}/static/starfire.css"></head>
 <body class="print-doc">
 <h1>{h(camp.title)}</h1>
@@ -853,9 +851,6 @@ def export_vcrm_print_html(vcrm: dict, host: str = "localhost") -> str:
     table = _vcrm_table_html(vcrm)
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{h(vcrm['campaign_id'])} VCRM -- {h(vcrm['campaign_title'])}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="http://{host}/static/starfire.css"></head>
 <body class="print-doc">
 <h1>Verification Cross-Reference Matrix</h1>
@@ -1095,7 +1090,7 @@ def export_campaign_report_html(camp: Campaign, host: str = "localhost", preview
         elif kind == "system":
             parts.append(f'<div class="sr-part sr-new">{system_html(system_graph(v.to_dict(), camp.id, camp.live))}</div>')
         else:
-            parts.append(f'<div class="sr-part sr-new">{report_body(v, camp.id, (camp.reports or {}).get(v.id, {}), camp.live)}</div>')
+            parts.append(f'<div class="sr-part sr-new">{report_body(v, camp.id, (camp.reports or {}).get(v.id, {}), camp.live, host)}</div>')
     body = f"""<h1>{_h(head)}</h1>
 <div class="meta">
   <span><b>Campaign:</b> {_h(camp.id)}</span>
@@ -1107,7 +1102,7 @@ def export_campaign_report_html(camp: Campaign, host: str = "localhost", preview
   <span><b>Date:</b> {_h(camp.date)}</span>
 </div>
 {"".join(parts)}"""
-    return _report_page(head, body, host, preview)
+    return _report_page(head, body, host, preview, _report_appendix(body, camp.id, [v.id for k, v in _sr_items(camp) if k == "report"]))
 
 
 def _add_field(paragraph, instr: str) -> None:
@@ -1185,8 +1180,36 @@ def _point_file_pattern(campaign_id: str, card_id: str):
 
 
 def _is_inputs_file(name: str) -> bool:
-    """A run's .inputs.json / .inputs.txt: Signet's own hand-off to the module, not shown on the point."""
-    return name.endswith((".inputs.json", ".inputs.txt"))
+    """A run's .inputs.json / .inputs.txt (Signet's own hand-off to the module) or a plot() line's values
+    (.plot.json, for its PL- tab): not shown on the point."""
+    return name.endswith((".inputs.json", ".inputs.txt", ".plot.json"))
+
+
+_BADGE_COLORS = ("blue", "amber", "red", "green", "magenta", "purple", "indigo", "garnet")
+
+
+def point_badges(campaign_id: str, card_id: str) -> dict:
+    """{point: [{"text", "color"}]} from <prefix>-<point>-badge.json or <prefix>-<point>-<name>.badge.json, which any
+    module may write: {"text": "VERIFIED", "color": "green"}. Text is cut to 12 characters; colours are Starfire's."""
+    pat = re.compile(r"^" + re.escape(_point_prefix(campaign_id, card_id)) + r"-(\d+)-(?:[A-Za-z0-9_-]+\.)?badge\.json$")
+    out = {}
+    try:
+        names = sorted(os.listdir(os.getcwd()))
+    except OSError:
+        return out
+    for n in names:
+        m = pat.match(n)
+        if not m:
+            continue
+        try:
+            with open(n, encoding="utf-8") as f:
+                b = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(b, dict) and str(b.get("text") or "").strip():
+            c = str(b.get("color") or "blue").lower()
+            out.setdefault(m.group(1), []).append({"text": str(b["text"]).strip()[:12], "color": c if c in _BADGE_COLORS else "blue"})
+    return out
 
 
 def list_point_files(campaign_id: str, card_id: str, attached: dict = None) -> dict:
@@ -1463,7 +1486,30 @@ def _point_file_html(name: str, plot: bool = False, cols: list = None) -> str:
     return f'<div class="rp-file rp-cap">Attached: {_h(name)}</div>'
 
 
-def report_body(card: TestCard, campaign_id: str = "", files: dict = None, live=None) -> str:
+def report_plots_html(card: TestCard, campaign_id: str, live, host: str) -> str:
+    """The card's plot pages, each under its title, drawn by plot.js as in its PL- tab. Printed, a WebGL panel
+    (3-D, a cuboid, a surface) is blank until static images come after Deneb, and says so."""
+    if not host or not signet or not hasattr(signet, "plots"):
+        return ""
+    out = []
+    for pp in card_plots(card.to_dict())["points"]:
+        try:
+            pg = plot_page(card.to_dict(), campaign_id, live or [], pp["seq"], values=True)
+        except ValueError:
+            continue
+        data = json.dumps({"page": pg["page"], "values": pg.get("values") or {}}).replace("</", "<\\/")
+        out.append(f'<section class="rp-pl"><h3>{_h(pp["seq"])} {_h(pp["name"])}: {_h(pp["title"])}</h3>'
+                   f'<div class="rp-plot-page" data-plot="{_h(data).replace(chr(34), "&quot;")}"></div>'
+                   '<div class="rp-webgl-note">A 3-D panel prints blank: open the PL- tab or the exported page to see it.</div></section>')
+    if not out:
+        return ""
+    return ("<h2>Plots</h2>" + "".join(out) + f'<script src="http://{host}/static/plotly.min.js"></script><script src="http://{host}/static/plot.js"></script>'
+            "<script>document.querySelectorAll('.rp-plot-page').forEach(el => { const d = JSON.parse(el.dataset.plot);"
+            " const f = drawPage(el, d.page, d.values, (d.page.lines.find(l => l.theme) || {}).theme || 'B/W');"
+            " if (!Object.values(f.panels).some(p => p.data.some(t => /3d|surface/.test(t.type)))) el.nextElementSibling.remove(); });</script>")
+
+
+def report_body(card: TestCard, campaign_id: str = "", files: dict = None, live=None, host: str = "") -> str:
     # One Test Report as an HTML fragment (header through test points, then its System if added).
     pts = []
     for p in card.points:
@@ -1502,26 +1548,68 @@ def report_body(card: TestCard, campaign_id: str = "", files: dict = None, live=
 <h2>Requirements covered</h2>
 <p>{_h(card.requirements) or "&mdash;"}</p>
 {nom_html}{ref_html}<h2>Test points</h2>
-{"".join(pts)}{system_html(system_graph(card.to_dict(), campaign_id, live or [])) if (files or {}).get("system") else ""}"""
+{"".join(pts)}{report_plots_html(card, campaign_id, live, host)}{system_html(system_graph(card.to_dict(), campaign_id, live or [])) if (files or {}).get("system") else ""}"""
 
 
-def _report_page(title: str, body: str, host: str, preview: bool) -> str:
+def _report_appendix(body: str, campaign_id: str, card_ids) -> str:
+    """The machine-readable appendix a report export carries, for a ledger such as Steorra Black: every run manifest
+    of its cards, and the SHA-256 of the report itself (the body, UTF-8)."""
+    mans = []
+    for cid in card_ids:
+        pat = re.compile(r"^" + re.escape(_point_prefix(campaign_id, cid)) + r"-\d+-[^/]+\.run\.json$")
+        for n in sorted(os.listdir(os.getcwd())):
+            if pat.match(n):
+                try:
+                    with open(n, encoding="utf-8") as f:
+                        mans.append(json.load(f))
+                except (OSError, ValueError):
+                    pass
+    data = {"format": "starfire-report", "version": 1, "sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(), "manifests": mans}
+    return f'<script type="application/json" id="starfire-appendix">{json.dumps(data).replace("</", "<\\/")}</script>'
+
+
+_APPENDIX = re.compile(r'\n?<script type="application/json" id="starfire-appendix">(.*?)</script>', re.S)
+
+
+def verify_report(html: str) -> dict:
+    """A report export checked: {"sha256": "matches" | "changed" | "none" (no appendix), "validate": "not checked"
+    or what `validate verify <report>` said, when Steorra Black's validate is on the PATH}."""
+    m = _APPENDIX.search(html)
+    out = {"sha256": "none", "manifests": 0, "validate": "not checked"}
+    if m:
+        data = json.loads(m.group(1))
+        body = re.search(r'<body[^>]*>\n(.*)\n<script type="application/json" id="starfire-appendix">', html, re.S)
+        out["sha256"] = "matches" if body and hashlib.sha256(body.group(1).encode("utf-8")).hexdigest() == data.get("sha256") else "changed"
+        out["manifests"] = len(data.get("manifests") or [])
+    exe = shutil.which("validate")
+    if exe:
+        with tempfile.NamedTemporaryFile("w", suffix=".html", delete=False, encoding="utf-8") as f:
+            f.write(html)
+        try:
+            r = subprocess.run([exe, "verify", f.name], capture_output=True, text=True, timeout=120)
+            out["validate"] = (r.stdout + r.stderr).strip() or f"exit {r.returncode}"
+        except (OSError, subprocess.TimeoutExpired) as e:
+            out["validate"] = f"validate failed: {e}"
+        finally:
+            os.remove(f.name)
+    return out
+
+
+def _report_page(title: str, body: str, host: str, preview: bool, appendix: str = "") -> str:
     script = "" if preview else "<script>window.onload = () => window.print();</script>"
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{_h(title)}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=B612:wght@400;700&family=B612+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="http://{host}/static/starfire.css"></head>
 <body class="print-doc report-doc{' preview' if preview else ''}">
 {body}
-{script}
+{"" if preview else appendix}{script}
 </body></html>"""
 
 
 def export_report_html(card: TestCard, campaign_id: str = "", files: dict = None,
                        host: str = "localhost", preview: bool = False, live=None) -> str:
-    return _report_page(report_head(card), report_body(card, campaign_id, files, live), host, preview)
+    body = report_body(card, campaign_id, files, live, host)
+    return _report_page(report_head(card), body, host, preview, _report_appendix(body, campaign_id, [card.id]))
 
 
 def _report_docx_body(doc, card: TestCard, campaign_id: str = "", files: dict = None) -> None:
@@ -1611,6 +1699,8 @@ def _safe_filename(stem: str, ext: str) -> str:
 
 
 def _program_dir() -> str:
+    if getattr(sys, "frozen", False) and os.environ.get("APPIMAGE"):     # an AppImage: where the .AppImage file is
+        return os.path.dirname(os.path.abspath(os.environ["APPIMAGE"]))
     return os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
 
 
@@ -1786,9 +1876,16 @@ def _static_dir() -> str:
     return os.path.join(base, "static")
 
 
+_GARNET = False      # --garnet
+
+
 def _read_static(name: str) -> str:
     with open(os.path.join(_static_dir(), name), encoding="utf-8") as f:
         return f.read()
+
+
+def _page(html: str) -> bytes:
+    return (html.replace("<html>", "<html data-garnet>", 1) if _GARNET else html).encode()
 
 
 # Modules: scripts/binaries the user drops into dist/ and registers in a
@@ -1848,7 +1945,102 @@ def list_modules() -> list:
     except OSError:
         return []
     skip = _ignored(d)
-    return sorted(n for n in names if _is_module(d, n) and not any(fnmatch.fnmatch(n, p) for p in skip))
+    exts = {e["run"] for e in list_extensions()}       # an extension isn't a module
+    return sorted(n for n in names if _is_module(d, n) and not any(fnmatch.fnmatch(n, p) for p in skip)
+                  and os.path.normpath(os.path.join(d, n)) not in exts)
+
+
+# ---- Extensions: programs with their own UI that Starfire finds by manifest, lists in the EX tab and launches ----
+_EXT_OPENS = ("sfx", "campaign", "none")
+
+
+def list_extensions() -> list:
+    """Each <name>.starfire.json found beside Starfire, in the modules folder or on the PATH (first found wins):
+    {"extension": 1, "name", "run", "opens": "sfx" | "campaign" | "none"}, `run` relative to the manifest.
+    Read, never run: a binary isn't asked what it is."""
+    out, seen = [], set()
+    dirs = [_program_dir(), _modules_dir()] + [d for d in os.environ.get("PATH", "").split(os.pathsep) if d]
+    for d in dict.fromkeys(os.path.abspath(d) for d in dirs):
+        try:
+            names = sorted(n for n in os.listdir(d) if n.endswith(".starfire.json"))
+        except OSError:
+            continue
+        for n in names:
+            ext_id = n[:-len(".starfire.json")]
+            if ext_id in seen:
+                continue
+            try:
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    m = json.load(f)
+            except (OSError, ValueError):
+                continue
+            if not (isinstance(m, dict) and m.get("extension") == 1 and isinstance(m.get("name"), str) and m["name"].strip()
+                    and isinstance(m.get("run"), str) and m["run"].strip() and m.get("opens", "none") in _EXT_OPENS):
+                continue            # another interface version, or not a manifest
+            run = os.path.normpath(os.path.join(d, m["run"]))
+            if not os.path.isfile(run):
+                continue
+            seen.add(ext_id)
+            out.append({"id": ext_id, "name": m["name"].strip(), "opens": m.get("opens", "none"), "run": run, "found": d})
+    return out
+
+
+def launch_extension(ext_id: str, data: dict) -> dict:
+    """Starts an extension, not waiting for it: with the card's System file (opens sfx, written to the working
+    folder), the campaign folder (opens campaign) or nothing."""
+    ext = next((e for e in list_extensions() if e["id"] == ext_id), None)
+    if not ext:
+        raise ValueError(f"no extension {ext_id!r}")
+    argv = [ext["run"]]
+    if ext["opens"] == "sfx":
+        sx = export_sfx(data.get("card") or {}, str(data.get("campaign") or ""), data.get("live") or [])
+        path = os.path.join(os.getcwd(), _safe_filename(f'{data.get("campaign") or "XX-000"}-{sx["starfire"]["system"]}', ".sfx"))
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(json.dumps(sx, indent=1) + "\n")
+        argv.append(path)
+    elif ext["opens"] == "campaign":
+        argv.append(os.getcwd())
+    interp = _INTERPRETERS.get(os.path.splitext(argv[0])[1])
+    if interp:
+        argv.insert(0, _interpreter(interp) or interp)
+    kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | 0x00000008} if _WINDOWS else {"start_new_session": True}
+    subprocess.Popen(argv, cwd=os.getcwd(), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **kw)
+    return {"launched": ext["name"], "file": argv[-1] if ext["opens"] != "none" else ""}
+
+
+def module_files() -> list:
+    """Every runnable file in the modules folder, [{name, excluded}]: what its exclude buttons offer."""
+    d = _modules_dir()
+    try:
+        names = sorted(os.listdir(d))
+    except OSError:
+        return []
+    skip, exts = _ignored(d), {e["run"] for e in list_extensions()}
+    return [{"name": n, "excluded": any(fnmatch.fnmatch(n, p) for p in skip)} for n in names
+            if _is_module(d, n) and os.path.normpath(os.path.join(d, n)) not in exts]
+
+
+def exclude_module(name: str, excluded: bool) -> list:
+    """Excludes a file in the modules folder from the modules (or takes it back), in its .starfireignore, which the
+    buttons now keep: a pattern written by hand stays."""
+    d = _modules_dir()
+    if not name or name != os.path.basename(name) or not os.path.isfile(os.path.join(d, name)):
+        raise ValueError(f"no file {name!r} in the modules folder")
+    path = os.path.join(d, ".starfireignore")
+    try:
+        with open(path, encoding="utf-8") as f:
+            rows = f.read().splitlines()
+    except OSError:
+        rows = ["# Not modules: one file name or pattern a line (Starfire's exclude buttons keep this file)"]
+    rows = [r for r in rows if r.strip() != name]
+    if excluded:
+        rows.append(name)
+    elif any(fnmatch.fnmatch(name, p) for p in _ignored(d) if p != name):
+        raise ValueError(f"{name} matches a pattern in {path}: edit it there")
+    with open(path + ".tmp", "w", encoding="utf-8") as f:
+        f.write("\n".join(rows) + "\n")
+    os.replace(path + ".tmp", path)
+    return module_files()
 
 
 def _ignored(d: str) -> list:
@@ -1939,6 +2131,11 @@ def _live_index(campaign_id: str, live) -> list:
     return out
 
 
+def _bang(name: str) -> str:
+    """A Signal's name as Signet code writes it: name! for name.sig (a file name stays as it is)."""
+    return name[:-4] + "!" if str(name).endswith(".sig") else name
+
+
 def _live_match(text: str, card_id: str, index: list):
     """The live entry (card, point, file, display) for [point:][module.]port.sig or [point:]file, or an error message."""
     card = point = None
@@ -1957,9 +2154,9 @@ def _live_match(text: str, card_id: str, index: list):
     found = [e for e in index if hit(e[3]) and (card is None or e[0].lower() == card.lower())
              and (point is None or e[1] == point)]
     if not found:
-        return f"nothing live matches {text}"
+        return f"nothing live matches {_bang(text)}"
     if len(found) > 1:
-        return f"{text} matches {len(found)} live signals: " + ", ".join(f"{c}-{p}:{d}" for c, p, _, d in found)
+        return f"{_bang(text)} matches {len(found)} live signals: " + ", ".join(f"{c}-{p}:{_bang(d)}" for c, p, _, d in found)
     return found[0]
 
 
@@ -1968,11 +2165,13 @@ class _PointHost:
 
     def __init__(self, card_id, campaign_id, live, params, pts=None):
         self.card, self.index = str(card_id), _live_index(campaign_id, live)
+        self.campaign_id = campaign_id or "XX-000"
         self.module_dirs = (_modules_dir(),)    # where lineage() finds module files
         self.params = {k.lower(): v for k, v in params}
         self.pts = pts if isinstance(pts, dict) else {}   # the card's points, for a sequence box
         self.lines = []    # echo output, shown above the module's own
         self.point = None  # set for a module's own run, so listen() can find the point's sequence
+        self.plots_drawn = True   # Starfire draws plot() lines itself (card_plots), so a Signal not written yet is no error
 
     def ask(self, prompt, type_name):
         # listen(): only a sequence has someone to ask (its point's page); the point's own run shares its answers
@@ -1983,11 +2182,34 @@ class _PointHost:
         return r.ask("run", prompt, type_name)
 
     def resolve(self, text):
+        m = re.fullmatch(r"(?:(.+)-)?(\d+):status\.sig", text)
+        if m:                  # 10:status!: the point's quality, written as a stamped text Signal
+            return self._status(m.group(1) or self.card, m.group(2), text)
         r = _live_match(text, self.card, self.index)
         if isinstance(r, str):
             raise LookupError(r)
         c, p, name, disp = r
         return signet.source_value(name, f"{c}-{p}:{disp}", text)
+
+    def _status(self, card, point, text):
+        if card.lower() != self.card.lower():
+            raise LookupError(f"{text}: a status comes from a point on this card")
+        info = self.pts.get(point)
+        if not isinstance(info, dict):
+            raise LookupError(f"no point {point} on this card")
+        path = f"{_point_prefix(self.campaign_id, self.card)}-{point}-status.sig"
+        q = str(info.get("quality") or "").strip().upper()
+        if not q:
+            if os.path.isfile(path):
+                os.remove(path)
+            raise LookupError(f"point {point} has no quality yet")
+        obj = {"value": q, "type": "text", "origin": f"{self.campaign_id}:{self.card}-{point}:status",
+               "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
+        obj["hash"] = signet._sig_hash(obj)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.write(json.dumps(obj) + "\n")
+        os.replace(path + ".tmp", path)
+        return signet.source_value(path, f"{self.card}-{point}:status", text)
 
     def param(self, name):
         if name.lower() not in self.params:
@@ -2004,10 +2226,21 @@ class _PointHost:
         raise LookupError(f"point {point} has no parameter {name}")
 
     def autorun(self):
-        return False    # off in Starfire 4: run(n) always waits for RUN on the point
+        info = self.pts.get(str(self.point)) if self.point is not None else None
+        return bool(isinstance(info, dict) and info.get("autorun"))     # the point's own AUTORUN
 
     def echo(self, text):
         self.lines.append(text)
+
+    def plot(self, spec):
+        # Starfire draws plot() lines from the Signals boxes itself (card_plots); a run keeps only the values that
+        # aren't Signals, for /plot_page: <prefix>-<point>-line<n>.plot.json
+        if self.point is None:
+            return
+        path = f"{_point_prefix(self.campaign_id, self.card)}-{self.point}-line{spec.get('line')}.plot.json"
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(spec, f)
+        os.replace(path + ".tmp", path)
 
 
 # Systems: a card's Signet code drawn as boxes and lines (see README.md, Systems)
@@ -2129,7 +2362,22 @@ def port_map(points) -> dict:
                     f, m = _connectable(ow, nw), _mergeable(ow, nw)
                     if f or m:
                         pairs.append({"src": a["seq"], "out": o, "dst": b["seq"], "input": n, "fits": f, "merge": m})
-    return {"points": rows, "links": links, "pairs": pairs, "modules_dir": _modules_dir()}
+    deps = {}                 # point -> the earlier points whose Signals or status its run takes (for AUTORUN)
+    for l in links:
+        deps.setdefault(l["dst"], set()).add(l["src"])
+    for i, (r, p) in enumerate(zip(rows, pts)):
+        try:
+            conns = signet.connections(str(p.get("signals") or ""), points=True) if str(p.get("signals") or "").strip() else []
+        except ValueError:
+            continue
+        for c in conns:
+            dst = c["point"] if not c["module"] else r["seq"]
+            for ref in c["refs"]:
+                m = re.match(r"(\d+):", ref)
+                if m and dst and m.group(1) != dst:
+                    deps.setdefault(dst, set()).add(m.group(1))
+    return {"points": rows, "links": links, "pairs": pairs, "modules_dir": _modules_dir(),
+            "deps": {k: sorted(v) for k, v in deps.items()}}
 
 
 def system_graph(card: dict, campaign_id: str, live) -> dict:
@@ -2209,16 +2457,29 @@ def system_graph(card: dict, campaign_id: str, live) -> dict:
             refs, consts, buses = cn["refs"], cn["constants"], cn["buses"]
             ip = port(dst["inputs"], inp)
             if consts and not refs and not buses:
-                ip["const"] = ", ".join(consts)
+                if not cn["module"] and not str(points[seq].get("module") or "").strip():   # an operator point's value
+                    ob = box(("o", seq), kind="operator", point=seq, label=f"{seq}:operator")
+                    port(ob["outputs"], ", ".join(consts))
+                    lines.append({"from": ob["id"], "from_port": ", ".join(consts), "to": dst["id"], "to_port": inp,
+                                  "color": "amber", "bus": False, "file": None, "source": f"{seq}:operator",
+                                  "type": "::".join(words), "point": seq, "line": line_no})
+                else:
+                    ip["const"] = ", ".join(consts)
             def source_box(ref):
+                m = re.fullmatch(r"(?:(.+)-)?(\d+):status\.sig", ref)
+                if m and (m.group(1) or card_id).lower() == card_id.lower() and m.group(2) in points:   # 10:status!
+                    pt = m.group(2)
+                    b = box(("o", pt), kind="operator", point=pt, label=f"{pt}:operator")
+                    port(b["outputs"], "status")
+                    return b, "status", "amber" if (points[pt].get("quality") or "").strip() else "dim", None, f"{pt}:status"
                 r = _static_resolve(ref, card_id, index)
                 if isinstance(r, str):
                     errors.append(f"point {seq} line {line_no}: {r}")
-                    b = box(("x", ref), kind="missing", label=ref, dim=True)
-                    port(b["outputs"], ref)
-                    return b, ref, "dim", None, ref
+                    b = box(("x", ref), kind="missing", label=_bang(ref), dim=True)
+                    port(b["outputs"], _bang(ref))
+                    return b, _bang(ref), "dim", None, _bang(ref)
                 c, pt, fname, disp = r
-                src = f"{c}-{pt}:{disp}"
+                src = f"{c}-{pt}:{_bang(disp)}"
                 if disp.endswith(".sig"):
                     stem2, prt = disp[:-4].split(".")
                     if c.lower() == card_id.lower() and pt in points:
@@ -2227,7 +2488,7 @@ def system_graph(card: dict, campaign_id: str, live) -> dict:
                     else:
                         b = box(("e", c.upper(), pt), kind="external", label=f"{c}-{pt}", dim=True)
                         mark(b, run_state(c, pt, stem2))
-                        prt = disp
+                        prt = _bang(disp)
                         port(b["outputs"], prt, file=fname)
                     try:
                         signet.stream_sig(fname) or signet.read_sig(fname)    # a stream still being written counts
@@ -2259,6 +2520,30 @@ def system_graph(card: dict, campaign_id: str, live) -> dict:
                 add_line(jb, "bus", worst, None, "multiplex", dst, inp, bus=True)
         for cn in conns:
             yield_connect(cn)
+    own = list(dict.fromkeys(_own_index(campaign_id, card_id) + index))
+    for pp in card_plots(card)["points"]:          # a plot point: one input line per plotted Signal
+        pb = box(("p", pp["seq"]), kind="plot", point=pp["seq"], label=f'{pp["seq"]}:{pp["name"]}')
+        for ln in pp["lines"]:
+            for ref in (r for refs in ln["refs"] for r in refs):
+                r = _static_resolve(ref, card_id, own)
+                if isinstance(r, str):
+                    src = box(("x", ref), kind="missing", label=signet._bang(ref), dim=True)
+                    port(src["outputs"], signet._bang(ref))
+                    fport, color, fname = signet._bang(ref), "dim", None
+                else:
+                    c, pt, fname, disp = r
+                    if disp.endswith(".sig") and c.lower() == card_id.lower() and pt in points:
+                        stem2, fport = disp[:-4].split(".")[-2:]
+                        src = box(("m", pt, stem2), kind="module", point=pt, module=stem2, label=f"{pt}:{stem2}")
+                    else:
+                        src, fport = box(("f", c.upper(), pt, disp), kind="file", label=f"{pt}:{disp}"), disp
+                    port(src["outputs"], fport, file=fname)
+                    color = "amber"
+                inp = signet._bang(ref)
+                port(pb["inputs"], inp)
+                lines.append({"from": src["id"], "from_port": fport, "to": pb["id"], "to_port": inp, "color": color, "bus": False,
+                              "file": fname, "source": signet._bang(ref), "type": "", "point": ln["box"], "line": ln["line"]})
+    errors += card_plots(card)["errors"]
     for b in boxes.values():
         if b["kind"] == "module":
             mark(b, run_state(card_id, b["point"], b["module"]))
@@ -2266,6 +2551,185 @@ def system_graph(card: dict, campaign_id: str, live) -> dict:
     return {"format": "starfire-system", "version": 1, "system": sy_id(card_id), "card": card_id,
             "campaign": campaign_id or "XX-000",
             "generated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "boxes": list(boxes.values()), "lines": lines, "errors": errors}
+
+
+# Plots: plot() lines in a card's Signals boxes, each page drawn in a PL- tab by Signet's plot.js (see README.md, Plots)
+def card_plots(card: dict) -> dict:
+    """The card's plot points, derived each time and never saved: {"points": [{seq, name, title, lines: [{box, line,
+    values, refs, options}]}], "errors": [...]}. Lines with one title make one page; an untitled line is a page of its
+    own. One page is the point "plot", several are plot-1, plot-2..., numbered last point + 10, + 20..."""
+    if not signet or not hasattr(signet, "plots"):
+        return {"points": [], "errors": []}
+    pts = [p for p in card.get("points", []) if isinstance(p, dict)]
+    lines, errors = [], []
+    num = lambda q: int(q) if str(q).strip().isdigit() else 0
+    for p in sorted(pts, key=lambda p: num(p.get("seq"))):
+        code = str(p.get("signals") or "")
+        if "plot" not in code:
+            continue
+        try:
+            found = signet.plots(code)
+            if found and signet.is_sequence(code):
+                errors.append(f"point {p.get('seq')}: plot can't be in a sequence")
+                continue
+        except ValueError:
+            continue                # the run reports a bad box
+        lines += [dict(f, box=str(p.get("seq"))) for f in found]
+    pages = signet.plot_pages(lines, str(card.get("id") or "plot"))
+    last = max([num(p.get("seq")) for p in pts] or [0])
+    out = [{"seq": str(last + 10 * (k + 1)), "name": "plot" if len(pages) == 1 else f"plot-{k + 1}",
+            "title": pg["title"], "lines": pg["lines"]} for k, pg in enumerate(pages)]
+    return {"points": out, "errors": errors}
+
+
+def _own_index(campaign_id: str, card_id: str) -> list:
+    """Every file named for a point of this card, as _live_index gives the live list: a plot finds its own card's
+    Signals without their being ticked live."""
+    head, pat = f"{_point_prefix(campaign_id, card_id)}-", _point_file_pattern(campaign_id, card_id)
+    try:
+        names = sorted(os.listdir(os.getcwd()))
+    except OSError:
+        return []
+    out = []
+    for n in names:
+        m = pat.match(n)
+        if m and not n.endswith(".tmp"):
+            out.append((card_id, m.group(1), n, n[len(f"{head}{m.group(1)}-"):]))
+    return out
+
+
+def plot_page(card: dict, campaign_id: str, live, seq, values: bool = False) -> dict:
+    """One plot point's page for plot.js: {seq, name, title, page: {title, lines}, stamp, waiting, values?}. A value
+    that is one Signal is found by name (this card) or in the live list (another); any other value comes from the
+    last run of its box (line<n>.plot.json). stamp changes whenever a file it reads changes."""
+    cp = card_plots(card)
+    pt = next((p for p in cp["points"] if p["seq"] == str(seq)), None)
+    if pt is None:
+        raise ValueError(f"no plot point {seq} on this card")
+    card_id = str(card.get("id") or "")
+    index = list(dict.fromkeys(_own_index(campaign_id, card_id) + _live_index(campaign_id, live)))   # own Signals may be live too
+    prefix = _point_prefix(campaign_id, card_id)
+    lines, files, waiting = [], {}, []
+    for ln in pt["lines"]:
+        ran = f"{prefix}-{ln['box']}-line{ln['line']}.plot.json"
+        try:
+            with open(ran, encoding="utf-8") as f:
+                last = json.load(f)["values"]
+            files[ran] = os.path.getmtime(ran)
+        except (OSError, ValueError, KeyError, TypeError):
+            last = None
+        vals = []
+        for k, label in enumerate(ln["values"]):
+            refs = ln["refs"][k]
+            if len(refs) == 1 and signet._bang(refs[0]) == label:
+                r = _live_match(refs[0], card_id, index)
+                if isinstance(r, str):
+                    waiting.append(label)
+                    vals.append({"label": label, "path": label})
+                    continue
+                path = os.path.abspath(r[2])
+                files[path] = os.path.getmtime(path)
+                vals.append({"label": label, "path": path})
+            elif last and k < len(last) and "value" in last[k]:
+                vals.append(last[k])
+            else:
+                waiting.append(label)
+                vals.append({"label": label, "path": label})
+        lines.append(dict(ln["options"], line=ln["line"], values=vals))
+    out = {"seq": pt["seq"], "name": pt["name"], "title": pt["title"], "page": {"title": pt["title"], "lines": lines},
+           "waiting": waiting, "ready": len(waiting) < sum(len(ln["values"]) for ln in lines), "stamp": hashlib.sha256(json.dumps(sorted(files.items())).encode()).hexdigest()[:16]}
+    if values:
+        out["values"] = {}
+        for path in files:
+            if path.endswith(".sig"):
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        obj = json.load(f)
+                    out["values"][path] = {"value": obj.get("value"), "type": obj.get("type")}
+                except (OSError, ValueError):
+                    pass
+    return out
+
+
+def export_plot_html(pg: dict, theme: str = "") -> str:
+    """A plot page as one self-contained .html: plotly.js, plot.js and the values inlined."""
+    with open(os.path.join(_static_dir(), "plotly.min.js"), encoding="utf-8") as f:
+        plotly = f.read()
+    data = json.dumps({"page": pg["page"], "values": pg.get("values") or {}, "theme": theme or None}).replace("</", "<\\/")
+    title = re.sub(r"[<>&\"]", "", pg["title"])
+    return (f"<!DOCTYPE html>\n<html><head><meta charset=\"utf-8\"><title>{title}</title>"
+            "<style>html,body{height:100%;margin:0}#page{min-height:100%}</style></head>\n<body><div id=\"page\"></div>\n"
+            f"<script>{plotly}</script>\n<script>{signet.plot_js()}</script>\n"
+            f"<script>const D = {data}; drawPage(document.getElementById(\"page\"), D.page, D.values, D.theme);</script>\n</body></html>\n")
+
+
+def signet_words() -> list:
+    """Every word the bundled Signet builds in (keywords and built-ins), for the Signals box's colours."""
+    if not signet:
+        return []
+    words = set(getattr(signet, "_KEYWORDS", ())) | set(getattr(signet, "_BUILTINS", ()))
+    return sorted(w for w in words - {"while", "per", "fixed", "units", "true", "false", "and", "or", "not"} if w.isidentifier())
+
+
+def export_sfx(card: dict, campaign_id: str, live, sources: bool = False) -> dict:
+    """A card's System file (format 0.0.1, as Signet's .sgx): its wiring, modules with SHA-256 and ports, connections
+    and timing, plus the System view's graph under "starfire" so Starfire redraws it as drawn. sources=True embeds
+    each module's source too ("sources", for Skeira)."""
+    if not signet:
+        raise ValueError(_NO_SIGNET)
+    tc = TestCard.from_dict(card)
+    sx = signet.write_system(export_wiring(tc), f"{tc.id}.sg", _modules_dir(), **({"sources": True} if sources else {}))
+    g = system_graph(card, campaign_id, live)
+    sx["starfire"] = {k: g[k] for k in ("system", "card", "campaign", "boxes", "lines")}
+    return sx
+
+
+def system_file_graph(sx: dict) -> dict:
+    """A System file as a graph for the System view: Starfire's own drawing if it holds one, else a box per module and
+    a line per connect(). Modules that have changed since it was written are listed as errors."""
+    errors = []
+    for m, info in sorted(sx["modules"].items()):
+        f = (info or {}).get("file")
+        path = os.path.join(_modules_dir(), f) if f else ""
+        if f and os.path.isfile(path) and signet and signet._file_hash(path)[len("sha256:"):] != info.get("sha256"):
+            errors.append(f"{f} has changed since this System file was written")
+        elif f and not os.path.isfile(path):
+            errors.append(f"{f} isn't in the modules folder")
+    sf = sx.get("starfire")
+    if isinstance(sf, dict) and isinstance(sf.get("boxes"), list):
+        return dict(sf, format="starfire-system", version=1, generated="", errors=errors)
+    boxes, lines = {}, []
+    def box(m):
+        if m not in boxes:
+            boxes[m] = {"id": f"b{len(boxes)}", "kind": "module", "module": m, "point": "", "label": m, "inputs": [], "outputs": []}
+        return boxes[m]
+    def port(lst, name):
+        if not any(p["port"] == name for p in lst):
+            lst.append({"port": name})
+    for m in sx["modules"]:
+        b = box(m)
+        for kind, lst in (("in", "inputs"), ("out", "outputs")):
+            for pn in ((sx["modules"][m] or {}).get("ports") or {}).get(kind) or {}:
+                port(b[lst], pn)
+    for c in sx["connections"]:
+        if not c.get("module"):
+            continue
+        dst = box(c["module"])
+        port(dst["inputs"], c["port"])
+        for ref in c.get("refs") or []:
+            parts = ref[:-4].split(".") if ref.endswith(".sig") else []
+            if len(parts) != 2:
+                continue
+            src = box(parts[0])
+            port(src["outputs"], parts[1])
+            lines.append({"from": src["id"], "from_port": parts[1], "to": dst["id"], "to_port": c["port"], "color": "amber",
+                          "bus": False, "file": None, "source": ref, "type": "::".join(c.get("types") or []),
+                          "point": "", "line": c.get("line")})
+        if c.get("constants") and not c.get("refs"):
+            next(p for p in dst["inputs"] if p["port"] == c["port"])["const"] = ", ".join(c["constants"])
+    name = os.path.splitext(str((sx.get("wiring") or {}).get("file") or "system"))[0]
+    return {"format": "starfire-system", "version": 1, "system": name, "card": "", "campaign": "", "generated": "",
             "boxes": list(boxes.values()), "lines": lines, "errors": errors}
 
 
@@ -2302,6 +2766,9 @@ def signal_value(name: str) -> dict:
     series = [q for q in series if q[2]]
     if series:
         out["svg"] = _plot_svg(series[:4])
+    if isinstance(v, dict) and signet._tessar_parts(v):     # a matrix, tensor or tessar: its shape, not its cells
+        out["text"], out["scalar"] = signet._show_value(signet._SV(v, t)), False
+        return out
     h = _head(v)
     if h:
         out["head"], out["count"] = h
@@ -2365,7 +2832,7 @@ def point_signals(card: dict, campaign_id: str, seq, live) -> dict:
             if isinstance(r, str) or not r[2].endswith(".sig") or r[2] in seen:
                 continue
             seen.add(r[2])
-            out.append({"file": r[2], "label": f'{cn["module"]}.{cn["port"]} ← {r[0]}-{r[1]}:{r[3]}', "role": "in"})
+            out.append({"file": r[2], "label": f'{cn["module"]}.{cn["port"]} ← {r[0]}-{r[1]}:{_bang(r[3])}', "role": "in"})
     return {"signals": out}
 
 
@@ -2670,6 +3137,7 @@ def run_module(name: str, card_id: str = "", point_seq: str = "", campaign_id: s
     decl = None
     try:
         _wiring_errors(signals, modules, live)
+        host.lines += ["signet: " + w for w in getattr(signet, "affix_warnings", lambda c: [])(signals)]
         inputs = signet.evaluate(signals, stem, host, modules) if str(signals or "").strip() else {}
         for port in held or {}:
             if port in inputs:
@@ -2697,7 +3165,7 @@ def run_module(name: str, card_id: str = "", point_seq: str = "", campaign_id: s
         env["PYTHONUTF8"] = "1"     # its output file is read as UTF-8, not cp1252
     out_path = _output_path(campaign_id, card_id, point_seq, name)
     key = (str(card_id), str(point_seq))
-    started = time.monotonic()
+    started, started_at = time.monotonic(), datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     before = _point_files_state(campaign_id, card_id, point_seq)
     tests_before = _test_files_state()
     code_out, code_rc = [], 0
@@ -2794,12 +3262,40 @@ def run_module(name: str, card_id: str = "", point_seq: str = "", campaign_id: s
         if any(sig.values()):
             result["signals"] = sig
             result["files"] = sorted(set(result["files"]) - set(sig["deleted"]))
+    if signet and signet.STEM.match(stem):
+        _write_run_manifest(campaign_id, card_id, point_seq, name, args, param_items, inputs,
+                            result, started_at)
     card = _written_card(tests_before) or card_text(out)
     if card:
         result["card"] = card
     if timed_out:
         result["error"] = f"timed out after {_MODULE_TIMEOUT_S} s"
     return result
+
+def _write_run_manifest(campaign_id, card_id, point_seq, name, args, params, inputs, result, started_at):
+    """<prefix>-<point>-<module>.run.json: what a ledger such as Steorra Black records about a run. The operator's
+    initials and quality come from the card when it is signed off, not from here."""
+    stem = os.path.splitext(name)[0]
+    path = f"{_point_prefix(campaign_id, card_id)}-{point_seq}-{stem}.run.json"
+    outs = {}
+    for n in result.get("files") or []:
+        if n.endswith(".sig"):
+            try:
+                outs[n] = signet.read_sig(n).get("hash", "")
+            except ValueError:
+                outs[n] = ""
+    prov = signet.provenance(inputs or {}, os.path.join(_modules_dir(), name))
+    man = {"run": 1, "campaign": campaign_id or "XX-000", "card": card_id, "point": str(point_seq), "module": prov.get("module"),
+           "args": args, "parameters": [list(p) for p in params or []], "inputs": prov.get("inputs", {}), "outputs": outs,
+           "status": result.get("status"), "exit_code": result.get("exit_code"), "started": started_at,
+           "ended": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "signet": prov.get("signet")}
+    try:
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            f.write(json.dumps(man, indent=1) + "\n")
+        os.replace(path + ".tmp", path)
+    except OSError:
+        pass
+
 
 class _Finished:
     """The stand-in for a process when a module ran inside Starfire (a .signet or .sg): already over."""
@@ -2852,6 +3348,15 @@ class _SeqHost(_PointHost):
         super().__init__(runner.key[0], campaign_id, live, params, pts)
         self.runner, self.campaign, self.live = runner, campaign_id, live
         self.started = set()
+        self.point = None
+        self.seq_point = str(runner.key[1])
+
+    def autorun(self):
+        info = self.pts.get(self.seq_point)
+        return bool(isinstance(info, dict) and info.get("autorun"))     # the sequence's point's AUTORUN
+
+    def plot(self, spec):
+        raise LookupError("plot can't be in a sequence")
 
     def ask(self, prompt, type_name):
         answer = self.runner.ask("seq", prompt, type_name)
@@ -2901,6 +3406,10 @@ class _SeqHost(_PointHost):
                 raise RuntimeError(f"point {point} is already running")
             _WAITING[key] = {"module": name, "inputs": inputs, "seq": self.runner, "state": "waiting"}   # until RUN
         self.started.add(point)
+        if info.get("autorun"):        # an AUTORUN point doesn't wait for RUN
+            threading.Thread(target=start_run, args=(name, self.card, point, self.campaign),
+                             kwargs=dict(args=info.get("args") or "", params=info.get("params") or [], signals=code,
+                                         live=self.live, modules=info.get("modules"), points=self.pts), daemon=True).start()
 
     def state(self, point):
         key = (self.card, str(point))
@@ -3366,13 +3875,19 @@ _POINT_FILE_MAX = 5_000_000   # characters
 _DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 
+_STATIC_TYPES = {".css": "text/css", ".js": "text/javascript; charset=utf-8", ".html": "text/html; charset=utf-8",
+                 ".woff2": "font/woff2", ".ttf": "font/ttf", ".txt": "text/plain; charset=utf-8"}
+
+
 class _Handler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-    def _send(self, code, ctype, body: bytes):
+    def _send(self, code, ctype, body: bytes, headers=()):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
+        for k, v in headers:
+            self.send_header(k, v)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -3387,10 +3902,10 @@ class _Handler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if path == "/":
-            self._send(200, "text/html", _CAMPAIGN_HTML.encode())
+            self._send(200, "text/html", _page(_CAMPAIGN_HTML))
         elif path == "/test":
             # ?load=<file> opens a specific .test file (read client-side via /load).
-            self._send(200, "text/html", _TEST_HTML.encode())
+            self._send(200, "text/html", _page(_TEST_HTML))
         elif path == "/load":
             # Read a file by name from the working directory -- how a
             # test tab or the campaign page opens a saved file.
@@ -3405,9 +3920,11 @@ class _Handler(BaseHTTPRequestHandler):
                     self._send(200, "application/json", f.read().encode())
             except OSError as e:
                 self._send_json(500, {"error": str(e)})
+        elif path == "/plot":              # a PL- tab: ?card=&campaign=&point=, the card read from the opener
+            self._send(200, "text/html", _page(_read_static("plot.html")))
         elif path == "/system":
             # ?card=<id> draws that card's System; the card and live list come from the opening page.
-            self._send(200, "text/html", _SYSTEM_HTML.encode())
+            self._send(200, "text/html", _page(_SYSTEM_HTML))
         elif path == "/run_status":
             # ?card=&point= for one point's latest run, or ?card= alone for every point of the card
             qs = parse_qs(parsed.query)
@@ -3416,10 +3933,19 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/signal_value":
             qs = parse_qs(parsed.query)
             self._send_json(200, signal_value((qs.get("file") or [""])[0]))
+        elif path == "/signet_words":   # the Signals box colours its commands from the bundled Signet
+            self._send_json(200, {"words": signet_words()})
         elif path == "/info":           # the folders this copy serves (a second copy asks, see main)
             self._send_json(200, {"folder": os.getcwd(), "modules": _modules_dir()})
+        elif path == "/extensions":
+            self._send_json(200, {"extensions": [{k: e[k] for k in ("id", "name", "opens", "found")} for e in list_extensions()]})
+        elif path == "/module_files":       # the exclude buttons: every runnable file in the modules folder
+            self._send_json(200, {"files": module_files()})
         elif path == "/list_modules":
             self._send_json(200, {"modules": list_modules(), "windows": _WINDOWS})
+        elif path == "/badges":         # ?campaign=&card=: {point: [{text, color}]}, written by any module
+            qs = parse_qs(parsed.query)
+            self._send_json(200, {"badges": point_badges((qs.get("campaign") or [""])[0], (qs.get("card") or [""])[0])})
         elif path == "/point_files":
             qs = parse_qs(parsed.query)
             try:
@@ -3450,15 +3976,19 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(404, "text/plain", b"not found")
 
     def _serve_static(self, filename: str) -> None:
-        safe = os.path.basename(filename)
-        file_path = os.path.join(_static_dir(), safe)
-        if not safe or not os.path.isfile(file_path):
+        sub, _, base = filename.rpartition("/")
+        safe = os.path.basename(base)
+        if safe == "plot.js" and not sub and signet and hasattr(signet, "plot_js"):   # Signet's renderer, one for both
+            self._send(200, "text/javascript; charset=utf-8", signet.plot_js().encode())
+            return
+        file_path = os.path.join(_static_dir(), *(["fonts"] if sub == "fonts" else []), safe)
+        if not safe or sub not in ("", "fonts") or not os.path.isfile(file_path):
             self._send(404, "text/plain", b"not found")
             return
-        content_type = "text/css" if safe.endswith(".css") else "application/octet-stream"
+        content_type = _STATIC_TYPES.get(os.path.splitext(safe)[1], "application/octet-stream")
         try:
-            with open(file_path, "rb") as f:
-                self._send(200, content_type, f.read())
+            with open(file_path, "rb") as f:   # fonts load into a saved report too, opened from a file
+                self._send(200, content_type, f.read(), [("Access-Control-Allow-Origin", "*")] if sub == "fonts" else ())
         except OSError:
             self._send(500, "text/plain", b"error reading static file")
 
@@ -3675,6 +4205,20 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send_json(200, compute_vcrm(camp))
         # System graph: {"card": <the .test dict>, "campaign", "live": [{card, point, file}]}
         # Measure column: {"card", "campaign", "point", "live"}
+        # Plots: {"card", "campaign", "live", "point", "values"}; /export/plot also takes "theme"
+        elif path == "/verify_report":     # {"html"}: a report export's appendix checked, and validate's word on it
+            self._send_json(200, verify_report(str(data.get("html") or "")))
+        elif path == "/exclude_module":     # {"name", "excluded"}
+            self._send_json(200, {"files": exclude_module(str(data.get("name") or ""), bool(data.get("excluded")))})
+        elif path == "/card_plots":
+            self._send_json(200, card_plots(data.get("card") or {}))
+        elif path in ("/plot_page", "/export/plot"):
+            pg = plot_page(data.get("card") or {}, str(data.get("campaign") or ""), data.get("live") or [], data.get("point"),
+                           values=path == "/export/plot" or bool(data.get("values")))
+            if path == "/plot_page":
+                self._send_json(200, pg)
+            else:
+                self._send(200, "text/html; charset=utf-8", export_plot_html(pg, str(data.get("theme") or "")).encode())
         elif path == "/point_signals":
             self._send_json(200, point_signals(data.get("card") or {}, str(data.get("campaign") or ""),
                                                data.get("point"), data.get("live") or []))
@@ -3684,11 +4228,26 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/system_graph":
             g = system_graph(data.get("card") or {}, str(data.get("campaign") or ""), data.get("live") or [])
             self._send_json(200, dict(g, svg=system_svg(g), signals=system_signals_html(g)))
-        # A saved .sys redrawn: the System graph as exported (no svg, no signals)
+        # An extension started: {id, card, campaign, live} (card only for one that opens sfx)
+        elif path == "/launch_extension":
+            try:
+                self._send_json(200, launch_extension(str(data.get("id") or ""), data))
+            except (ValueError, OSError) as e:
+                self._send_json(400, {"error": str(e)})
+        # A card's System file (.sfx): {card, campaign, live}
+        elif path == "/export/sfx":
+            try:
+                self._send_json(200, export_sfx(data.get("card") or {}, str(data.get("campaign") or ""), data.get("live") or [],
+                                                bool(data.get("sources"))))
+            except ValueError as e:
+                self._send_json(400, {"error": str(e)})
+        # A saved System file redrawn, not live: .sfx, .sgx or .skx, or an old .sys (no svg, no signals)
         elif path == "/system_view":
+            if isinstance(data.get("modules"), dict) and isinstance(data.get("connections"), list):
+                data = system_file_graph(data)
             if (data.get("format") != "starfire-system" or not isinstance(data.get("boxes"), list)
                     or not isinstance(data.get("lines"), list)):
-                self._send_json(400, {"error": "not a Starfire .sys file"})
+                self._send_json(400, {"error": "not a System file (.sfx, .sgx, .skx) or a Starfire .sys file"})
             else:
                 g = dict(data, errors=[str(e) for e in data.get("errors") or []])
                 try:
@@ -3771,10 +4330,13 @@ def main() -> int:
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--port", type=int, default=5791)
     p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--garnet", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--import-sg", metavar="SCRIPT", help="write a card from a .sg wiring script here, then exit")
     p.add_argument("--id", help="with --import-sg: the card's id (default: the next free TC-nnn)")
     p.add_argument("--camp", help="with --import-sg: a .camp file to add the card, its modules and live outputs to")
     args = p.parse_args()
+    global _GARNET
+    _GARNET = args.garnet
     if args.import_sg:
         return _import_sg(args.import_sg, args.id, args.camp)
 

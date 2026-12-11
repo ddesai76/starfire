@@ -1,4 +1,4 @@
-# regress.yml: Starfire regression suite (tests/regress.py) on Linux and Windows, from source and as a built binary
+# regress.yml: Starfire regression suite (tests/regress.py) on Linux, Windows and macOS from source, and as a built binary on Linux and Windows
 name: regress
 
 on:
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
     steps:
@@ -34,6 +34,7 @@ jobs:
         run: ./starfire.ps1 -Build
 
       - name: Regress (binary)
+        if: runner.os != 'macOS'
         shell: bash
         run: python tests/regress.py dist/starfire${{ runner.os == 'Windows' && '.exe' || '' }}
 

@@ -3,15 +3,12 @@
 <head>
 <meta charset="utf-8">
 <title>🚀 ✨ STARFIRE</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=B612+Mono:wght@400;700&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="/static/starfire.css">
 <script>   // the theme last set in the campaign sidebar: dark, mono (B/W), retro or nvis (an older "light" counts as mono)
   const applyTheme = v => {     // retro and nvis are mono with another ink and paper
     const r = document.documentElement.dataset;
-    v = v === "light" ? "mono" : v;
-    if (["mono", "retro", "nvis"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
+    v = v === "light" ? "mono" : v === "garnet" && !("garnet" in r) ? "dark" : v;
+    if (["mono", "retro", "nvis", "garnet"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
     else { delete r.theme; delete r.ink; }
   };
   try { applyTheme(localStorage.getItem("starfire-theme")); } catch (e) {}
@@ -35,6 +32,8 @@
       <div class="side-btns">
         <button class="btn" id="loadCampBtn">import campaign file</button>
         <input type="file" id="loadCampFile" accept=".camp,application/json" style="display:none">
+        <button class="btn" id="verifyBtn" title="check a report export: its SHA-256 and, with Steorra Black's validate, its ledger">verify report</button>
+        <input type="file" id="verifyFile" accept=".html,text/html" style="display:none">
         <button class="btn" id="saveCampBtn">export campaign file</button>
         <button class="btn" id="importSgBtn">import wiring (.sg)</button>
         <input type="file" id="importSgFile" accept=".sg,.signet,text/plain" style="display:none">
@@ -43,7 +42,8 @@
         <button class="btn" id="genVcrmBtn">generate VCRM</button>
         <button class="btn" id="buildSrBtn">build campaign report</button>
         <button class="btn" id="loadSysBtn">import system file</button>
-        <input type="file" id="loadSysFile" accept=".sys,application/json" style="display:none">
+        <button class="btn" id="extBtn">extensions</button>
+        <input type="file" id="loadSysFile" accept=".sfx,.sgx,.skx,.sys,application/json" style="display:none">
         <button class="btn" id="themeBtn">theme: Dark</button>
       </div>
       <div id="saveStatus" class="hint"></div>
@@ -76,6 +76,9 @@
     </table>
     <div class="row"><button class="btn btn-plus" id="addModBtn" title="add module">+</button></div>
     <div id="modHint" class="hint"></div>
+    <details id="modFolder" class="mod-folder"><summary class="hint">Files in the modules folder</summary>
+      <p class="hint">Exclude a file that isn't a module (a library, a data file with the execute bit): it leaves the module lists.</p>
+      <table class="datatable" id="modFolderTable"></table></details>
 
     <h2 class="no-rule">Test Series</h2>
     <table class="datatable tests-format" id="testsTable">
@@ -229,6 +232,22 @@ async function loadModuleFiles() {
     if (JSON.stringify(next) !== JSON.stringify(moduleFiles)) { moduleFiles = next; renderModules(); }
   } catch (err) { /* leave the list as it was */ }
 }
+// Exclude buttons: every runnable file in the modules folder, kept out of the modules or taken back (.starfireignore).
+async function renderModFolder(files) {
+  try { files = files || (await (await fetch("/module_files")).json()).files || []; } catch (e) { return; }
+  const t = document.getElementById("modFolderTable");
+  t.innerHTML = "<tr><th>File</th><th class='blank-th'></th></tr>" + files.map(f =>
+    `<tr><td class="${f.excluded ? "hint" : ""}">${esc(f.name)}${f.excluded ? " (excluded)" : ""}</td>
+     <td class="actions-cell"><button class="btn mini" data-excl="${esc(f.name)}" data-on="${f.excluded ? "" : "1"}">${f.excluded ? "include" : "exclude"}</button></td></tr>`).join("");
+  t.querySelectorAll("[data-excl]").forEach(b => b.addEventListener("click", async () => {
+    const res = await fetch("/exclude_module", {method: "POST", body: JSON.stringify({name: b.dataset.excl, excluded: !!b.dataset.on})});
+    const r = await res.json();
+    if (!res.ok) { document.getElementById("modHint").textContent = r.error || "can't change it"; return; }
+    renderModFolder(r.files);
+    loadModuleFiles();
+  }));
+}
+document.getElementById("modFolder").addEventListener("toggle", e => { if (e.target.open) renderModFolder(); });
 document.getElementById("addModBtn").addEventListener("click", () => {
   camp.modules.push({module: "", description: "", scope: ""});
   renderModules();
@@ -500,6 +519,17 @@ document.getElementById("importSgFile").addEventListener("change", async (e) => 
     status.textContent = `Can't import ${f.name}: ${err.message || err}`;
   }
 });
+document.getElementById("verifyBtn").addEventListener("click", () => document.getElementById("verifyFile").click());
+document.getElementById("verifyFile").addEventListener("change", async e => {
+  const f = e.target.files[0]; e.target.value = "";
+  if (!f) return;
+  const status = document.getElementById("saveStatus");
+  try {
+    const r = await (await fetch("/verify_report", {method: "POST", body: JSON.stringify({html: await f.text()})})).json();
+    const sha = {matches: "SHA-256 matches", changed: "SHA-256 doesn't match: changed since export", none: "no appendix"}[r.sha256];
+    status.textContent = `${f.name}: ${sha}${r.manifests ? `, ${r.manifests} run manifests` : ""}; verified: ${r.validate}`;
+  } catch (err) { status.textContent = `Can't verify ${f.name}: ${err.message || err}`; }
+});
 document.getElementById("loadCampBtn").addEventListener("click", () => {
   document.getElementById("loadCampFile").click();
 });
@@ -515,6 +545,7 @@ document.getElementById("loadCampFile").addEventListener("change", (e) => {
     if (!camp.sections) camp.sections = [];
     if (!camp.jira_epic_key) camp.jira_epic_key = "";
     if (!Array.isArray(camp.live)) camp.live = [];
+    if (!Array.isArray(camp.extensions)) camp.extensions = [];
     bindMeta(); renderRequirements(); renderModules(); renderSections(); refreshStatuses();
   });
 });
@@ -555,7 +586,7 @@ function renderTabBar() {
   updateAppendButtons();
   const campBtn = document.createElement("button");
   campBtn.className = "tab-btn" + (activeTab === "campaign" ? " active" : "");
-  campBtn.textContent = camp.id || "Campaign";
+  campBtn.textContent = tabIdFor("SF", camp.id);   // the campaign's own tab: SF-001 for SC-001
   campBtn.addEventListener("click", () => switchTab("campaign"));
   bar.appendChild(campBtn);
   openTabs.forEach(tab => {
@@ -578,7 +609,8 @@ function updateAppendButtons() {
 
 // Themes: the button cycles them here; other tabs follow through the storage event. Report previews are
 // paper, so any one-ink theme shows them in B/W.
-const THEMES = [["dark", "Dark"], ["mono", "B/W"], ["retro", "Retro"], ["nvis", "NVIS"]];
+const GARNET = "garnet" in document.documentElement.dataset;   // starfire --garnet
+const THEMES = [["dark", "Dark"], ["mono", "B/W"], ["retro", "Retro"], ["nvis", "NVIS"]].concat(GARNET ? [["garnet", "Garnet"]] : []);
 const isMono = () => document.documentElement.dataset.theme === "mono";
 const themeNow = () => isMono() ? document.documentElement.dataset.ink || "mono" : "dark";
 const themed = html => isMono() ? html.replace("<html>", '<html data-theme="mono">') : html;
@@ -594,7 +626,7 @@ document.getElementById("themeBtn").addEventListener("click", () => {
   const i = THEMES.findIndex(t => t[0] === themeNow());
   setTheme(THEMES[(i + 1) % THEMES.length][0]);
 });
-setTheme(themeNow());
+setTheme(GARNET ? "garnet" : themeNow());
 
 function switchTab(key) {
   activeTab = key;
@@ -635,6 +667,10 @@ function openTestTab(testId, title) {
 
 // ---- Campaign report (SR) tab: header, sections, and appended VCRM / Test Reports ----
 const SR_KEY = "__sr__";
+function tabIdFor(head, id) {
+  const s = String(id || "").trim();
+  return /^sc-/i.test(s) ? head + "-" + s.slice(3) : head + "-" + (s || "000");
+}
 function srIdFor(id) {
   const s = String(id || "").trim();
   return /^sc-/i.test(s) ? "SR-" + s.slice(3) : "SR-" + (s || "000");
@@ -805,7 +841,23 @@ function openSystemTab(testId) {
   switchTab(key);
 }
 window.openSystemTab = openSystemTab;
-// A saved .sys opened as an SY tab: a snapshot of the diagram as exported, not redrawn from the card.
+// ---- Plot (PL) tabs: one per plot point of a card, drawn by plot.html; a card's page opens them itself ----
+function openPlotTab(testId, point, title, show) {
+  const key = "plot-" + testId.replace(/[^A-Za-z0-9._-]/g, "_") + "-" + point;
+  if (!openTabs.some(t => t.key === key)) {
+    openTabs.push({key, label: "PL-" + title});
+    const panel = document.createElement("div");
+    panel.className = "test-panel";
+    panel.id = "panel-" + key;
+    panel.innerHTML = `<iframe class="pl-frame" src="/plot?card=${encodeURIComponent(testId)}&point=${encodeURIComponent(point)}"></iframe>`;
+    document.getElementById("panels").appendChild(panel);
+    if (!show) renderTabBar();
+  }
+  if (show) switchTab(key);
+}
+window.openPlotTab = openPlotTab;
+window.plotTabOpen = (testId, point) => openTabs.some(t => t.key === "plot-" + testId.replace(/[^A-Za-z0-9._-]/g, "_") + "-" + point);
+// A saved System file (.sfx, .sgx, .skx, or an old .sys) opened as an SY tab: the diagram as exported, not redrawn from the card.
 const importedSystems = {};   // tab key -> the graph from the file
 window.getImportedSystem = key => importedSystems[key] || null;
 document.getElementById("loadSysBtn").addEventListener("click", () => document.getElementById("loadSysFile").click());
@@ -815,11 +867,14 @@ document.getElementById("loadSysFile").addEventListener("change", async e => {
   const status = document.getElementById("saveStatus");
   try {
     const g = JSON.parse(await f.text());
-    if (!g || g.format !== "starfire-system" || !Array.isArray(g.boxes) || !Array.isArray(g.lines)) throw new Error("not a Starfire .sys file");
-    const key = "sysfile-" + (g.system || f.name).replace(/[^A-Za-z0-9._-]/g, "_");
+    const sysFile = g && typeof g.modules === "object" && Array.isArray(g.connections);
+    if (!g || !sysFile && (g.format !== "starfire-system" || !Array.isArray(g.boxes) || !Array.isArray(g.lines)))
+      throw new Error("not a System file (.sfx, .sgx, .skx) or a Starfire .sys file");
+    const label = (sysFile ? (g.starfire || {}).system : g.system) || f.name;
+    const key = "sysfile-" + label.replace(/[^A-Za-z0-9._-]/g, "_");
     importedSystems[key] = g;
     if (!openTabs.some(t => t.key === key)) {
-      openTabs.push({key, label: g.system || f.name});
+      openTabs.push({key, label});
       const panel = document.createElement("div");
       panel.className = "test-panel";
       panel.id = "panel-" + key;
@@ -1062,6 +1117,61 @@ function closeTestTab(key) {
   else renderTabBar();
 }
 
+// EX tab: every extension Starfire found (by its <name>.starfire.json), ticked for use in this campaign.
+const EX_KEY = "__ex__";
+function exIdFor(id) {
+  const s = String(id || "").trim();
+  return /^sc-/i.test(s) ? "EX-" + s.slice(3) : "EX-" + (s || "000");
+}
+window.getUsedExtensions = () => camp.extensions || [];
+async function openExTab() {
+  if (!Array.isArray(camp.extensions)) camp.extensions = [];
+  if (!openTabs.some(t => t.key === EX_KEY)) openTabs.push({key: EX_KEY, label: exIdFor(camp.id)});
+  let panel = document.getElementById("panel-" + EX_KEY);
+  if (!panel) {
+    panel = document.createElement("div");
+    panel.className = "panel split";
+    panel.id = "panel-" + EX_KEY;
+    document.getElementById("panels").appendChild(panel);
+  }
+  let exts = [];
+  try { exts = (await (await fetch("/extensions")).json()).extensions || []; } catch (e) {}
+  const OPENS = {sfx: "a card's System file", campaign: "this campaign's folder", none: "nothing"};
+  const rows = exts.map(x => `<tr>
+      <td><input type="checkbox" data-ext="${esc(x.id)}"${camp.extensions.includes(x.id) ? " checked" : ""}></td>
+      <td>${esc(x.name)}</td><td>${OPENS[x.opens] || ""}</td><td class="hint">${esc(x.found)}</td>
+      <td>${x.opens === "sfx" ? '<span class="hint">from an SY tab</span>' : `<button class="btn mini" data-launch="${esc(x.id)}">launch</button>`}</td></tr>`).join("");
+  panel.innerHTML = `
+    <div class="report-side">
+      <div class="side-title"><h1>STARFIRE</h1><div class="sub">Extensions</div></div>
+      <div class="report-box"><div class="report-for">${esc(exIdFor(camp.id))}</div></div>
+      <div class="side-btns"><button class="btn" data-exrefresh>refresh</button></div>
+      <div class="hint ex-status"></div>
+    </div>
+    <div class="side-main"><div class="side-inner">
+    <h2 class="no-rule">Extensions</h2>
+    <p class="hint" style="margin-bottom: 10px">Programs with their own window, found by a &lt;name&gt;.starfire.json beside Starfire, in the modules folder or on the PATH. Tick the ones this campaign uses: a ticked one that opens a System file shows on each SY tab.</p>
+    <table class="datatable"><tr><th>Use</th><th>Name</th><th>Opens</th><th>Found in</th><th></th></tr>
+      ${rows || '<tr><td colspan="5">No extensions found.</td></tr>'}</table>
+    </div></div>`;
+  panel.querySelector("[data-exrefresh]").addEventListener("click", openExTab);
+  panel.querySelectorAll("[data-ext]").forEach(cb => cb.addEventListener("change", () => {
+    camp.extensions = camp.extensions.filter(x => x !== cb.dataset.ext).concat(cb.checked ? [cb.dataset.ext] : []);
+    document.querySelectorAll("iframe.sy-frame").forEach(f => { try { f.contentWindow.renderExtensions(); } catch (e) {} });
+  }));
+  panel.querySelectorAll("[data-launch]").forEach(b => b.addEventListener("click", async () => {
+    const st = panel.querySelector(".ex-status");
+    try {
+      const res = await fetch("/launch_extension", {method: "POST", body: JSON.stringify({id: b.dataset.launch, campaign: camp.id})});
+      const r = await res.json();
+      if (!res.ok) throw new Error(r.error || res.status);
+      st.textContent = `Started ${r.launched}.`;
+    } catch (err) { st.textContent = `Can't start it: ${err.message || err}`; }
+  }));
+  switchTab(EX_KEY);
+}
+document.getElementById("extBtn").addEventListener("click", openExTab);
+
 // A single reserved tab, regenerated in place rather than duplicated on
 // repeat clicks. Read-only: shows a computed snapshot, not edited in the UI.
 const VCRM_KEY = "__vcrm__";
@@ -1083,7 +1193,7 @@ async function generateVcrm() {
   }
 
   if (!openTabs.some(t => t.key === VCRM_KEY)) {
-    openTabs.push({key: VCRM_KEY, label: "VCRM"});
+    openTabs.push({key: VCRM_KEY, label: tabIdFor("VM", camp.id)});
   }
   let panel = document.getElementById("panel-" + VCRM_KEY);
   if (!panel) {
