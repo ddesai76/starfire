@@ -3,8 +3,10 @@ name: regress
 
 on:
   push:
+    branches: ['**']      # a v* tag runs it through release.yml instead
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   regress:

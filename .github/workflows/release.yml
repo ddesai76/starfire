@@ -1,0 +1,43 @@
+# release.yml:    RELEASE STARFIRE FROM A TAG, ONCE THE REGRESSION PASSES
+# AUTHOR:         DANIEL DESAI
+# UPDATED:        2026-12-10
+# VERSION:        5.0.1
+#
+# Release: set starfire.py's VERSION line (5.0.1 (GARNET)), commit, then `git tag v5.0.1 && git push origin v5.0.1`.
+# Runs regress.yml (source on Linux, Windows and macOS; the binaries on Linux and Windows), then makes the
+# GitHub release with the two binaries it tested attached.
+
+name: release
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  regress:
+    uses: ./.github/workflows/regress.yml
+
+  release:
+    needs: regress
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tag is starfire.py's version
+        run: |
+          V=$(sed -n 's/^# VERSION: *\([0-9.]*\).*/\1/p' starfire.py | head -1)
+          [ "$GITHUB_REF_NAME" = "v$V" ] || { echo "tag $GITHUB_REF_NAME is not v$V (starfire.py)"; exit 1; }
+          NAME=$(sed -n 's/^# VERSION: *[0-9.]* *(\(.*\)).*/\1/p' starfire.py | head -1)
+          echo "TITLE=Starfire $V${NAME:+ ($(echo "$NAME" | sed 's/.*/\L&/; s/^./\U&/'))}" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: starfire-*-latest
+          path: rel
+      - name: Make the release with the tested binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -R rel
+          chmod +x rel/starfire-ubuntu-latest/starfire
+          gh release create "$GITHUB_REF_NAME" --title "$TITLE" --generate-notes \
+            rel/starfire-ubuntu-latest/starfire rel/starfire-windows-latest/starfire.exe

@@ -2,8 +2,8 @@
 
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-09
-# VERSION:        5.0.0 (GARNET)
+# UPDATED:        2026-12-12
+# VERSION:        5.0.1 (GARNET)
 #
 
 """
@@ -328,9 +328,9 @@ class Campaign:
     @staticmethod
     def from_dict(d: dict) -> "Campaign":
         row_known = {f.name for f in fields(CampaignTestRow)}   # drops the retired "status" key
-        tests = [CampaignTestRow(**{k: v for k, v in t.items() if k in row_known}) for t in d.get("tests", [])]
-        ancillary_tests = [CampaignTestRow(**{k: v for k, v in t.items() if k in row_known})
-                           for t in d.get("ancillary_tests", [])]
+        rows = lambda key: [CampaignTestRow(**{"seq": i, **{k: v for k, v in t.items() if k in row_known}})
+                            for i, t in enumerate(d.get(key, []), 1)]      # no seq: its place in the list
+        tests, ancillary_tests = rows("tests"), rows("ancillary_tests")
         known = {f.name for f in fields(CampaignModule)}
         modules = [CampaignModule(**{k: v for k, v in m.items() if k in known}) for m in d.get("modules", [])]
         base = {k: v for k, v in d.items() if k not in ("tests", "ancillary_tests", "modules", "system", "subsystem")}

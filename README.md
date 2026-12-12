@@ -36,6 +36,7 @@ For further detail, see *The Signet Programming Language* (Daniel Desai, 2026), 
 | `modules/` | Example modules (see `modules/MODULES.md`) |
 | `tests/regress.py` | Regression suite over the HTTP API, from source or a built binary |
 | `.github/workflows/regress.yml` | Runs on Linux, Windows and macOS |
+| `.github/workflows/release.yml` | Makes a GitHub release, with both binaries, from a `v*` tag once the regression passes |
 
 ## Requirements
 
@@ -114,7 +115,7 @@ Folder layout before a build:
 
 Modules go in `dist/` beside `starfire.py`, or beside the `starfire` binary. For your own work, keep a project folder holding the binary and its modules; a `dist/` folder beside the binary is used instead, if there is one. A file that isn't a module (a wiring script, a helper tool) can be kept out of the module lists with **EXCLUDE**, under **Files in the modules folder** below the campaign's Modules table; **INCLUDE** takes it back. The buttons keep `.starfireignore` in the modules folder, which can also hold file-name patterns written by hand, one a line, such as `*.sg`.
 
-Each push runs `tests/regress.py` (GitHub Actions) from source on Linux, Windows and macOS, and against the built binary on Linux and Windows, and must stay at 0 failed. It brings its own small modules, so it doesn't depend on the examples in `modules/`. To run it yourself: `python3 tests/regress.py starfire.py` or `python3 tests/regress.py dist/starfire` (add `-k gain` for just the cases named gain).
+Each push runs `tests/regress.py` (GitHub Actions) from source on Linux, Windows and macOS, and against the built binary on Linux and Windows, and must stay at 0 failed. It brings its own small modules, so it doesn't depend on the examples in `modules/`. A release is a tag: set the `VERSION` line at the top of `starfire.py`, commit, then `git tag v5.0.1 && git push origin v5.0.1`. `release.yml` checks the tag against that line, runs the regression, and publishes the release with the Linux and Windows binaries it tested. To run it yourself: `python3 tests/regress.py starfire.py` or `python3 tests/regress.py dist/starfire` (add `-k gain` for just the cases named gain).
 
 ## Campaigns
 

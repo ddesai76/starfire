@@ -2,8 +2,8 @@
 
 # regress.py:     STARFIRE REGRESSION SUITE (LINUX AND WINDOWS, SOURCE OR BINARY)
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-09
-# VERSION:        5.0.0 (GARNET)
+# UPDATED:        2026-12-12
+# VERSION:        5.0.1 (GARNET)
 #
 
 """
@@ -645,6 +645,20 @@ def sfx_sources_and_verify(sf):
     expect(v["sha256"] == "matches" and v["manifests"] >= 1 and v["validate"] == "not checked", f"verify: {v}")
     v = sf.post("/verify_report", {"html": html.replace("Test points", "Test p0ints", 1)})
     expect(v["sha256"] == "changed", f"an edited report: {v}")
+
+
+@case
+def campaign_rows_without_seq(sf):
+    # A hand-written campaign may leave out its tests' seq: each row takes its place in the list
+    camp = {"id": "SC-950", "title": "No seq", "tests": [{"test_id": "TC-951"}, {"test_id": "TC-952"}],
+            "ancillary_tests": [{"test_id": "TC-953"}]}
+    for path in ("/save_campaign", "/vcrm", "/export/campaign/print", "/export/campaign/docx"):
+        code, body = sf.req(path, camp, raw=True)
+        expect(code == 200, f"{path} on rows without seq: {code} {str(body)[:120]}")
+    with open(os.path.join(sf.cwd, "SC-950.camp"), encoding="utf-8") as f:
+        saved = json.load(f)
+    expect([t["seq"] for t in saved["tests"]] == [1, 2] and saved["ancillary_tests"][0]["seq"] == 1,
+           f"seq as saved: {saved['tests']}")
 
 
 @case
