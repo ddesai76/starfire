@@ -1,11 +1,11 @@
 # release.yml:    RELEASE STARFIRE FROM A TAG, ONCE THE REGRESSION PASSES
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-10
-# VERSION:        5.0.1
+# UPDATED:        2026-12-13
+# VERSION:        5.0.3
 #
-# Release: set starfire.py's VERSION line (5.0.1 (GARNET)), commit, then `git tag v5.0.1 && git push origin v5.0.1`.
-# Runs regress.yml (source on Linux, Windows and macOS; the binaries on Linux and Windows), then makes the
-# GitHub release with the two binaries it tested attached.
+# Started by ./release.sh 5.0.N, which stamps starfire.py and pushes the tag. Runs regress.yml (source on Linux, Windows
+# and macOS; the binaries on Linux and Windows), makes the GitHub release with the two binaries it tested, then rebuilds
+# signet-lang.org through its Cloudflare deploy hook (secret SITE_DEPLOY_HOOK; skipped if unset), so /starfire shows it.
 
 name: release
 on:
@@ -41,3 +41,9 @@ jobs:
           chmod +x rel/starfire-ubuntu-latest/starfire
           gh release create "$GITHUB_REF_NAME" --title "$TITLE" --generate-notes \
             rel/starfire-ubuntu-latest/starfire rel/starfire-windows-latest/starfire.exe
+      - name: Rebuild signet-lang.org
+        env:
+          HOOK: ${{ secrets.SITE_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$HOOK" ]; then echo "no SITE_DEPLOY_HOOK: the site picks this release up at its next build"; exit 0; fi
+          curl -fsS -X POST "$HOOK" -o /dev/null && echo "signet-lang.org: build started"
