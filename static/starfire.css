@@ -7,10 +7,10 @@
 @font-face { font-family: "Intel One Mono"; font-weight: 700; src: url("/static/fonts/intel-one-mono-latin-700-normal.woff2") format("woff2"); }
 @font-face { font-family: "DejaVu Sans Mono"; src: url("/static/fonts/DejaVuSansMono.ttf") format("truetype"); }
 :root {
-    --bg:#080908; --panel:#0c0e0c; --hi:#101310;
-    --stroke:#243520; --stroke-hi:#405a3a;
+    --bg:#0B0C10; --panel:#0F1015; --hi:#13151B;      /* Garnet's ground */
+    --stroke:#2c4a31; --stroke-hi:#4f8058;
     --nw:#b8ffd0; --yl:#e8c000; --rd:#ff2800; --bl:#0077C8; --ebl:#00A3E0; --amb:#FFB300; --nvg:#39ff14; --magenta:#FD3DB5; --pu:#B388FF; --ind:#6B7BFF; --gar:#D6455D;
-    --dim:#618a6b; --faint:#2e4432;
+    --dim:#8fc59c; --faint:#8fc59c;
     --mono: 'B612 Mono', 'SF Mono', Menlo, Consolas, monospace;
   }
   .editor-doc { background: var(--bg); color: var(--nw); font-family: var(--mono);
@@ -564,6 +564,9 @@
   --nw:var(--ink); --yl:var(--ink); --rd:var(--ink); --bl:var(--ink); --ebl:var(--ink); --amb:var(--ink); --nvg:var(--ink);
   --magenta:var(--ink); --pu:var(--ink); --ind:var(--ink); --gar:var(--ink); --dim:var(--ink); --faint:var(--ink);
 }
+/* B/W: dark ink on white reads lighter than a lit ink on black, so it gets heavier lines and a slight stroke on text */
+[data-theme="mono"]:not([data-ink]) { -webkit-text-stroke: .35px var(--ink); }
+[data-theme="mono"]:not([data-ink]) :is(input, select, textarea, .btn, .tab-btn, .pt-card) { border-width: 1.5px; }
 [data-theme="mono"][data-ink="retro"] { --ink:#FFB300; --paper:#0B0A0C; }    /* Retro: amber */
 [data-theme="mono"][data-ink="nvis"] { --ink:#39FF14; --paper:#0B0A0C; }     /* NVIS green on Retro's background */
 [data-theme="mono"][data-ink="garnet"] { --ink:#D92B52; --paper:#0B0C10; }

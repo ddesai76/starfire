@@ -2,8 +2,8 @@
 
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-12
-# VERSION:        5.0.1 (GARNET)
+# UPDATED:        2026-12-13
+# VERSION:        5.0.2 (GARNET)
 #
 
 """
