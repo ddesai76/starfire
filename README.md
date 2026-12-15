@@ -1,6 +1,6 @@
 # Starfire
 
-**Starfire 5.0.0 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
+**Starfire 5.0.4 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
 
 Signet, a coordination language for wiring modules written in different languages, comes built into Starfire, and also runs on its own as the `signet` command (`pipx install signet-lang`). Each point's Signals box holds the Signet that connects its module to Signals from earlier points, and a whole card can be imported from or exported as a Signet wiring script (`.sg`). A test card's modules and the Signals connecting them make up a ***System***, which Starfire draws as a block diagram.
 
@@ -300,4 +300,4 @@ The server listens on `localhost` only. POST requests must carry a JSON content 
 
 ## License
 
-MIT. The software is provided "as is", without warranty of any kind. See `LICENSE`.
+Apache 2.0. Software is provided "as is", without warranty of any kind. See `LICENSE`.
