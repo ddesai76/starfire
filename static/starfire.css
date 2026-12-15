@@ -552,7 +552,7 @@
 .pin-btn[data-kind="other"]:hover, .pin-btn[data-kind="other"].active { color: var(--rd); border-color: var(--rd); }
 .btn.pin-toggle { margin-right: 4px; }
 .btn.pin-toggle.on { color: var(--amb); border-color: var(--amb); }
-/* AUTORUN on, filled: magenta in Dark, the theme's ink in Retro, NVIS and Garnet, black with white text in B/W */
+/* AUTORUN on, filled: magenta in Dark (Ultra), the theme's ink in Retro, NVIS and Garnet, black with white text in B/W */
 .btn.autorun-btn.on, .btn.autorun-btn.on:hover { background: var(--magenta); color: var(--bg); border-color: var(--magenta); }
 [data-theme="mono"] .btn.autorun-btn.on, [data-theme="mono"] .btn.autorun-btn.on:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .pt-card.pt-plot { border-style: dashed; }
@@ -562,7 +562,7 @@
 .report-doc .rp-params { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* ---- Dark (Ultra): surfaces and hairlines in place of outlines; B612 for words, B612 Mono for values. Dark only: the
-   theme script sets no data-theme for it, and these rules stay inside the editor pages. ---- */
+   theme script sets no data-theme for it, and these rules stay inside the editor pages. Shared with Skeira Code. ---- */
 html:not([data-theme]) .editor-doc { font-family: "B612", system-ui, sans-serif; }
 html:not([data-theme]) .editor-doc :is(input, select, textarea, .conn-port, .seq, code) { font-family: var(--mono); }
 html:not([data-theme]) .editor-doc :is(input, select, textarea) { background: var(--panel); border-color: var(--stroke);
@@ -578,20 +578,30 @@ html:not([data-theme]) .editor-doc .pt-card { background: var(--panel); border: 
   box-shadow: 0 8px 24px rgba(0,0,0,.35); }
 html:not([data-theme]) .editor-doc .pt-card.pt-plot { border-style: dashed; border-color: var(--stroke-hi); }
 html:not([data-theme]) .editor-doc .pt-card :is(input, select, textarea) { background: var(--bg); }
+/* The Signals box: its textarea stays transparent over the coloured copy; the box itself takes the field's fill */
+html:not([data-theme]) .editor-doc .sig-wrap { background: var(--panel); }
+html:not([data-theme]) .editor-doc .pt-card .sig-wrap { background: var(--bg); }
+html:not([data-theme]) .editor-doc .sig-wrap:focus-within { background: var(--hi); }
+html:not([data-theme]) .editor-doc .sig-wrap textarea,
+html:not([data-theme]) .editor-doc .pt-card .sig-wrap textarea,
+html:not([data-theme]) .editor-doc .sig-wrap textarea:focus { background: transparent; color: transparent; }
 html:not([data-theme]) .editor-doc .pt-head input.seq { background: rgba(90,174,255,.10); border-color: rgba(90,174,255,.38); }
 html:not([data-theme]) .editor-doc .pt-card.pt-plot .pt-head input.seq { opacity: 1; color: var(--magenta);
   background: rgba(230,92,242,.08); border-color: rgba(230,92,242,.38); }
-html:not([data-theme]) .editor-doc .btn { background: var(--hi); font-family: "B612", system-ui, sans-serif; letter-spacing: .04em;
+/* Buttons: a quiet base under :where, so a button's own state (AUTORUN on, flag, primary, delete) still wins */
+:where(html:not([data-theme]) .editor-doc) .btn { background: var(--hi); font-family: "B612", system-ui, sans-serif; letter-spacing: .04em;
   transition: background .12s, border-color .12s, color .12s; }
-html:not([data-theme]) .editor-doc .btn:hover { background: #17211B; border-color: var(--gb); color: #EAFBEE; }
-html:not([data-theme]) .editor-doc .btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(75,232,106,.28); }
-html:not([data-theme]) .editor-doc .btn-x:hover { border-color: var(--rd); color: var(--rd); background: rgba(255,92,61,.08); }
-html:not([data-theme]) .editor-doc .btn:disabled { opacity: .38; }
+:where(html:not([data-theme]) .editor-doc) .btn:hover { background: #17211B; border-color: var(--gb); color: #EAFBEE; }
+:where(html:not([data-theme]) .editor-doc) .btn:focus-visible { outline: none; box-shadow: 0 0 0 3px rgba(75,232,106,.28); }
+:where(html:not([data-theme]) .editor-doc) .btn-x:hover { border-color: var(--rd); color: var(--rd); background: rgba(255,92,61,.08); }
+:where(html:not([data-theme]) .editor-doc) .btn:disabled { opacity: .38; }
 html:not([data-theme]) .editor-doc .tab-btn { background: transparent; border-color: transparent; font-family: "B612", system-ui, sans-serif; }
 html:not([data-theme]) .editor-doc .tab-btn:hover { color: var(--nw); }
 html:not([data-theme]) .editor-doc .tab-btn.active { color: #EAFBEE; background: var(--panel); border-color: var(--stroke);
   box-shadow: inset 0 2px 0 var(--bl); }
 html:not([data-theme]) .editor-doc .report-side { background: #050706; }
+html:not([data-theme]) .editor-doc .code-left { background: #050706; }
+html:not([data-theme]) .editor-doc .code-left :is(input, select, textarea) { background: var(--bg); }
 html:not([data-theme]) ::selection { background: rgba(75,232,106,.30); color: #F2FFF4; }
 html:not([data-theme]) ::-webkit-scrollbar { width: 10px; height: 10px; }
 html:not([data-theme]) ::-webkit-scrollbar-thumb { background: var(--stroke-hi); border-radius: 5px; border: 2px solid var(--bg); }
@@ -610,7 +620,7 @@ html:not([data-theme]) ::-webkit-scrollbar-track { background: transparent; }
 [data-theme="mono"]:not([data-ink]) :is(input, select, textarea, .btn, .tab-btn, .pt-card) { border-width: 1.5px; }
 [data-theme="mono"][data-ink="retro"] { --ink:#FFB300; --paper:#0B0A0C; }    /* Retro: amber */
 [data-theme="mono"][data-ink="nvis"] { --ink:#39FF14; --paper:#0B0A0C; }     /* NVIS green on Retro's background */
-[data-theme="mono"][data-ink="garnet"] { --ink:#D92B52; --paper:#0B0C10; }
+[data-theme="mono"][data-ink="garnet"] { --ink:#FF3360; --paper:#0B0C10; }   /* Garnet, at Retro's and NVIS's brightness */
 [data-theme="mono"] ::selection { background: var(--ink); color: var(--paper); }
 [data-theme="mono"] .sig-wrap textarea::selection { background: transparent; }
 [data-theme="mono"] #modTable select { background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%),
