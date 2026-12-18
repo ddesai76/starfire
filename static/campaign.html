@@ -181,12 +181,12 @@ document.getElementById("addReqBtn").addEventListener("click", () => {
 let moduleFiles = [];
 let moduleWin = false;      // the server runs on Windows (from /list_modules)
 // Kind by name, mirroring how the server runs it (case-sensitive, like os.path.splitext):
-// no extension or .exe = a binary, .py/.jl/.sh/.a68/.signet/.sg = that language, a source Signet builds = "src", anything else = "other".
+// no extension or .exe = a binary, .py/.jl/.sh/.a68/.signet/.sg/.hl = that language, a source Signet builds = "src", anything else = "other".
 function moduleKind(name) {
   if (!name) return "";
   const dot = name.lastIndexOf(".");
   const ext = dot > 0 ? name.slice(dot) : "";
-  return ext === "" ? "bin" : ({".exe": "bin", ".py": "py", ".jl": "jl", ".sh": "sh", ".a68": "a68", ".signet": "sg", ".sg": "sg"})[ext] || (/^\.(c|cpp|cc|rs|adb|f90|f95|f03|f08|hs)$/i.test(ext) ? "src" : "other");
+  return ext === "" ? "bin" : ({".exe": "bin", ".py": "py", ".jl": "jl", ".sh": "sh", ".a68": "a68", ".signet": "sg", ".sg": "sg", ".hl": "hl", ".s": "asm"})[ext] || (/^\.(c|cpp|cc|rs|adb|f90|f95|f03|f08|hs)$/i.test(ext) ? "src" : "other");
 }
 function renderModules() {
   const t = document.getElementById("modTable");

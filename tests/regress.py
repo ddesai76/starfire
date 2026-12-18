@@ -89,6 +89,10 @@ from signet import signals, Series
 signals.y = Series([k * signals.k for k in range(5)], "time", start=0.0, step=0.5)
 signals.note = "gain k"
 """,
+    # 5.0.5: a Hliuth module, built with hlc where it is installed
+    "twice.hl": """>> signet: in> float::x, float::y out>
+msg y = x * 2
+""",
     "tool.py": "print('a helper, not a module')\n",
     "wiring.sg": "# a wiring script, kept out of the module list by .starfireignore\nrun(emit)\n",
     ".starfireignore": "# not modules\nwiring.sg\n",
@@ -246,6 +250,19 @@ def quaternion_view(sf):
         raise Skip("needs signal_between_points")
     v = sig(sf, f"{CAMP}-{CARD}-10-emit.q.sig")
     expect("svg" in v and v.get("head", [""])[-1].endswith("+0.5i+0.5j+0.5k"), f"quaternion series: {v.get('head')}")
+
+
+@case
+def hliuth_module(sf):
+    m = sf.post("/port_map", {"points": [{"seq": 40, "module": "twice.hl"}]})
+    ports = m["points"][0]["ports"]
+    expect(ports and "x" in ports["in"] and "y" in ports["out"], f"twice.hl's >> signet: line not read: {m}")
+    r = sf.run("twice.hl", 40, "connect(21.0, twice.x)")
+    if not shutil.which("hlc"):
+        expect("hlc not found on PATH" in r.get("error", "") + r.get("output", ""), f"no word of the missing hlc: {r}")
+        return
+    expect(r.get("status") == "complete", f"twice.hl: {r.get('status')} {r.get('error', '')}")
+    expect(sig(sf, f"{CAMP}-{CARD}-40-twice.y.sig").get("text") == "42.0", "42.0 not passed")
 
 
 @case

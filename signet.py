@@ -2,8 +2,8 @@
 
 # signet.py:      SIGNET PROGRAMMING LANGUAGE SPECIFICATION
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-10
-# VERSION:        26.b.0.1.9.9
+# UPDATED:        2026-12-18
+# VERSION:        26.b.0.1.9.10
 #
 
 """
@@ -47,8 +47,8 @@ import dataclasses
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-VERSION = "26.b.0.1.9.9"
-UPDATED = "2026-12-10"
+VERSION = "26.b.0.1.9.10"
+UPDATED = "2026-12-18"
 API = 2                       # the interface Starfire uses; raised when it changes
 AST = 1                       # the shape of parse_signals() nodes; raised when it changes
 
@@ -11383,9 +11383,9 @@ def export_helpers(dest: str) -> list:
 # Modules written in compiled languages: Signet builds <module>.cpp, .rs, .adb, .f90 or .hs itself, with the
 # helper above on the compiler's search path, and keeps the binary in the cache until the source changes.
 SOURCE_TYPES = {".c": "c", ".cpp": "cpp", ".cc": "cpp", ".rs": "rust", ".adb": "ada",
-                ".f90": "fortran", ".f95": "fortran", ".f03": "fortran", ".f08": "fortran", ".hs": "haskell", ".s": "asm"}
+                ".f90": "fortran", ".f95": "fortran", ".f03": "fortran", ".f08": "fortran", ".hs": "haskell", ".s": "asm", ".hl": "hliuth"}
 SIGNET_TYPES = (".signet", ".sg")      # a module written in Signet
-_COMPILERS = {"c": ("gcc", "cc", "clang"), "cpp": ("g++", "c++", "clang++"), "rust": ("rustc",), "ada": ("gnatmake",), "fortran": ("gfortran",),
+_COMPILERS = {"hliuth": ("hlc",), "c": ("gcc", "cc", "clang"), "cpp": ("g++", "c++", "clang++"), "rust": ("rustc",), "ada": ("gnatmake",), "fortran": ("gfortran",),
               "haskell": ("ghc",), "asm": ("gcc", "cc", "clang")}
 _BUILD_TIMEOUT = 600          # seconds for one compile
 _EXE = ".exe" if os.name == "nt" else ""
@@ -11520,6 +11520,8 @@ def build_module(path: str, log=None, portable=False) -> list:
                    "--extern", "signet=" + os.path.join(lib, "libsignet.rlib"), path, "-o", exe]
         elif lang == "ada":
             cmd = [cc, "-q", "-O2", "-gnat2012", "-I" + helpers, "-I" + srcdir, path, "-o", exe]
+        elif lang == "hliuth":
+            cmd = [cc, "-O2", path, "-o", exe]
         elif lang == "haskell":
             cmd = [cc, "-O1", "-v0", "-i" + helpers, "-i" + srcdir, "-outputdir", tmp, path, "-o", exe]
         else:
@@ -11559,7 +11561,7 @@ def _interpreter(interp: str):
 
 
 _LANGS = (("Python", ".py"), ("Julia", ".jl"), ("C", "c"), ("C++", "cpp"), ("Rust", "rust"), ("Ada", "ada"),
-          ("Fortran", "fortran"), ("Haskell", "haskell"), ("ALGOL 68", ".a68"), ("Assembly", "asm"))
+          ("Fortran", "fortran"), ("Haskell", "haskell"), ("ALGOL 68", ".a68"), ("Assembly", "asm"), ("Hliuth", "hliuth"))
 
 
 def _arch() -> str:
@@ -11608,6 +11610,7 @@ def a68_source(path: str) -> str:
 _PORT_LINE = re.compile(r"^[ \t]*(?:#|//|--|!)[ \t]*signet:[ \t]*(.*)$", re.M | re.I)
 _PORT_BLOCK = re.compile(r"^[ \t]*comment[ \t]*$(.*?)^[ \t]*end[ \t]+comment[ \t]*$", re.M | re.S | re.I)
 _PORT_BARE = re.compile(r"^[ \t]*signet:[ \t]*(.*)$", re.M | re.I)
+_PORT_HLIUTH = re.compile(r"^[ \t]*>>[ \t]*signet:[ \t]*(.*?)[ \t]*(?:(?<=\s)//.*)?$", re.M)     # in> float::volts, float::watts out>
 _PORT_ITEM = re.compile(r"(in|out)\s+((?:[A-Za-z0-9_]+::)*)([A-Za-z_][A-Za-z0-9_]*)(?:\s*=\s*(\S.*?))?$", re.I)
 
 
@@ -11618,6 +11621,7 @@ def read_ports(text: str):
     `celerity 100` (Hz, or per unit of a series' domain) and `window 4096` (most samples in a vector, series or
     stream) add "celerity" and "window" keys. Raises ValueError for a bad declaration."""
     lines = _PORT_LINE.findall(text)
+    lines += [re.sub(r"(^|,)(\s*)in>", r"\1\2in ", re.sub(r"([\w:]+)\s+out>", r"out \1", ln)) for ln in _PORT_HLIUTH.findall(text)]
     for block in _PORT_BLOCK.findall(text):        # in a comment block, signet: lines need no comment mark,
         decl = None                                 # and one ending in a comma goes on to the next line
         for ln in block.splitlines():

@@ -2,8 +2,8 @@
 
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-15
-# VERSION:        5.0.4 (GARNET)
+# UPDATED:        2026-12-18
+# VERSION:        5.0.5 (GARNET)
 #
 
 """
@@ -1938,7 +1938,7 @@ def _interpreter(interp: str):
 def list_modules() -> list:
     """Names of runnable files in dist/: regular, not hidden, not Starfire's
     own, and either an interpreted type (.py, .sh, .jl, .a68, .signet, .sg), a source Signet builds
-    (.c, .cpp, .rs, .adb, .f90, .hs) or executable (.exe on Windows); none matching .starfireignore."""
+    (.c, .cpp, .rs, .adb, .f90, .hs, .hl) or executable (.exe on Windows); none matching .starfireignore."""
     d = _modules_dir()
     try:
         names = os.listdir(d)

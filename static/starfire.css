@@ -16,6 +16,7 @@
     --magenta:#E65CF2; --pu:#E65CF2;                                    /* magenta: plot points, AUTORUN */
     --yl:#F2D44B; --amb:#F2D44B; --rd:#FF5C3D;                          /* Yellow: caution; Red: warning */
     --wh:#E6F0EA; --ind:#9FC9AB; --gar:#D6455D;                         /* White: charts */
+    --sg:#FFB000; --py:#FF7F2A; --hl:#35D6E6; --asm:#8C96A6;            /* modules: Signet's amber, Python, Hliuth, assembly */
     --mono: 'B612 Mono', 'SF Mono', Menlo, Consolas, monospace;
   }
   .editor-doc { background: var(--bg); color: var(--nw); font-family: var(--mono);
@@ -97,15 +98,17 @@
   .pt-camera, .pt-measure, .pt-module { flex: 0 0 calc((100% - 32px) / 3); min-width: 0; }
   .pt-measure, .pt-module { margin-top: 20px; box-sizing: border-box; }
   .pt-module label { display: block; font-size: 11px; color: var(--dim); margin-bottom: 3px; }
-  /* A module's text color is its language: green = binary, amber = .py, blue = .jl,
-     white = .sh, indigo = .a68, purple = .signet, magenta = a source Signet builds, red = anything else. Two classes, to beat .editor-doc select/option. */
+  /* A module's text color is its language: green = binary, orange = .py, blue = .jl,
+     white = .sh, pale green = .a68, amber = .sg, cyan = .hl, steel = .s, magenta = any other source Signet builds, red = anything else. Two classes, to beat .editor-doc select/option. */
   .editor-doc .mod-bin { color: var(--nvg); }
-  .editor-doc .mod-py { color: var(--amb); }
+  .editor-doc .mod-py { color: var(--py); }
   .editor-doc .mod-jl { color: var(--bl); }
   .editor-doc .mod-sh { color: var(--nw); }
-  .editor-doc .mod-sg { color: var(--pu); }
+  .editor-doc .mod-sg { color: var(--sg); }
   .editor-doc .mod-a68 { color: var(--ind); }
   .editor-doc .mod-src { color: var(--magenta); }
+  .editor-doc .mod-hl { color: var(--hl); }
+  .editor-doc .mod-asm { color: var(--asm); }
   .editor-doc .mod-other { color: var(--rd); }
   /* The native dropdown arrow takes the select's text color, so the arrow is
      drawn separately in the normal text color (--nw, #b8ffd0) and only the name is tinted. */
@@ -544,11 +547,14 @@
 .pt-pins { flex: 1; display: flex; gap: 6px; margin-left: calc((100% - 32px) * 2 / 3 + 32px); }
 .btn.mini.pin-btn { box-sizing: border-box; min-width: 30px; height: 30px; padding: 0 4px; font-size: 11px; font-weight: 700; text-transform: none; }
 .pin-btn[data-kind="bin"]:hover, .pin-btn[data-kind="bin"].active { color: var(--nvg); border-color: var(--nvg); }
-.pin-btn[data-kind="py"]:hover, .pin-btn[data-kind="py"].active { color: var(--amb); border-color: var(--amb); }
+.pin-btn[data-kind="py"]:hover, .pin-btn[data-kind="py"].active { color: var(--py); border-color: var(--py); }
 .pin-btn[data-kind="jl"]:hover, .pin-btn[data-kind="jl"].active { color: var(--bl); border-color: var(--bl); }
 .pin-btn[data-kind="sh"]:hover, .pin-btn[data-kind="sh"].active { color: var(--nw); border-color: var(--nw); }
-.pin-btn[data-kind="sg"]:hover, .pin-btn[data-kind="sg"].active { color: var(--pu); border-color: var(--pu); }
+.pin-btn[data-kind="sg"]:hover, .pin-btn[data-kind="sg"].active { color: var(--sg); border-color: var(--sg); }
 .pin-btn[data-kind="src"]:hover, .pin-btn[data-kind="src"].active { color: var(--magenta); border-color: var(--magenta); }
+.pin-btn[data-kind="hl"]:hover, .pin-btn[data-kind="hl"].active { color: var(--hl); border-color: var(--hl); }
+.pin-btn[data-kind="asm"]:hover, .pin-btn[data-kind="asm"].active { color: var(--asm); border-color: var(--asm); }
+.pin-btn[data-kind="a68"]:hover, .pin-btn[data-kind="a68"].active { color: var(--ind); border-color: var(--ind); }
 .pin-btn[data-kind="other"]:hover, .pin-btn[data-kind="other"].active { color: var(--rd); border-color: var(--rd); }
 .btn.pin-toggle { margin-right: 4px; }
 .btn.pin-toggle.on { color: var(--amb); border-color: var(--amb); }
@@ -613,7 +619,7 @@ html:not([data-theme]) ::-webkit-scrollbar-track { background: transparent; }
   --ink:#000; --paper:#fff;      /* the two colours of mono mode: set --ink to any colour, e.g. red or NVIS green */
   --bg:var(--paper); --panel:var(--paper); --hi:var(--paper); --stroke:var(--ink); --stroke-hi:var(--ink);
   --nw:var(--ink); --yl:var(--ink); --rd:var(--ink); --bl:var(--ink); --ebl:var(--ink); --amb:var(--ink); --nvg:var(--ink);
-  --magenta:var(--ink); --pu:var(--ink); --ind:var(--ink); --gar:var(--ink); --dim:var(--ink); --faint:var(--ink);
+  --magenta:var(--ink); --pu:var(--ink); --ind:var(--ink); --sg:var(--ink); --py:var(--ink); --hl:var(--ink); --asm:var(--ink); --gar:var(--ink); --dim:var(--ink); --faint:var(--ink);
 }
 /* B/W: dark ink on white reads lighter than a lit ink on black, so it gets heavier lines and a slight stroke on text */
 [data-theme="mono"]:not([data-ink]) { -webkit-text-stroke: .35px var(--ink); }

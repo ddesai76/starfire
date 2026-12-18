@@ -168,7 +168,7 @@ Each point has six tools:
    - `TC-001`: any point on card `TC-001`;
    - `TC-001-20`: only point 20 of `TC-001`.
 
-   Pinned modules show as icons on the points in their scope. Module names are colored by type: amber `.py`, blue `.jl`, white `.sh`, indigo `.a68` (ALGOL 68, run by `a68g`), purple `.sg`, green a binary (`.exe` on Windows), and magenta a source Signet builds (`.c`, `.cpp`, `.rs`, `.adb`, `.f90`, `.hs`).
+   Pinned modules show as icons on the points in their scope. Module names are colored by type: amber `.sg`, orange `.py`, blue `.jl`, white `.sh`, pale green `.a68` (ALGOL 68, run by `a68g`), steel grey `.s` (assembly), green a binary (`.exe` on Windows), and magenta a source Signet builds (`.c`, `.cpp`, `.rs`, `.adb`, `.f90`, `.hs`).
 3. Draft the points on a card opened from the Test Series table.
 4. Press Activate, enter the Signals code, and press RUN.
 
@@ -285,14 +285,16 @@ B/W, Retro and NVIS each draw everything in one color (their `--ink`) on one bac
 
 | Color | Hex | Used for |
 |---|---|---|
-| Text | `#B8FFD0` | Body text |
-| Blue | `#0077C8` | Point numbers, focus, Julia modules |
-| Green | `#39FF14` | Complete runs, plots, built modules |
-| Amber | `#FFB300` | Flags, data, Python modules |
-| Red | `#FF2800` | Failed runs and errors |
-| Magenta | `#FD3DB5` | Signals in code |
-| Purple | `#B388FF` | Signet modules, commands in code |
-| Indigo | `#6B7BFF` | ALGOL 68 modules |
+| Text | `#CDEFD3` | Body text |
+| Blue | `#5AAEFF` | Point numbers, focus, Julia modules |
+| Green | `#4BE86A` | Complete runs, plots, binaries |
+| Yellow | `#F2D44B` | Flags, data |
+| Amber | `#FFB000` | Signet modules |
+| Orange | `#FF7F2A` | Python modules |
+| Red | `#FF5C3D` | Failed runs and errors |
+| Magenta | `#E65CF2` | Modules built from source, Signals and commands in code |
+| Pale green | `#9FC9AB` | ALGOL 68 modules |
+| Steel grey | `#8C96A6` | Assembly modules |
 
 ## Security
 
