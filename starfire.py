@@ -2,8 +2,8 @@
 
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-25
-# VERSION:        5.1.0 (GARNET)
+# UPDATED:        2026-12-29
+# VERSION:        5.1.1 (GARNET)
 #
 
 """
@@ -575,25 +575,63 @@ def import_wiring(text: str, camp: dict, card_id: str = "") -> dict:
     return {"id": cid, "points": [[seqs[s], files[s]] for s in order], "campaign": camp}
 
 
+def _repeats(card: TestCard) -> dict:
+    """{seq: its own name} for each point whose module also runs on another point: <stem>__<seq>, a copy of the file."""
+    pts = [p for p in card.points if (p.module or "").strip()]
+    stems = [os.path.splitext(p.module.strip())[0] for p in pts]
+    return {_seq_int(p.seq): f"{st}__{_seq_int(p.seq)}" for p, st in zip(pts, stems) if stems.count(st) > 1}
+
+
+def wiring_copies(card: TestCard) -> dict:
+    """{copy's file: module file} that the card's wiring script runs: one per point that shares its module."""
+    rep = _repeats(card)
+    return {rep[_seq_int(p.seq)] + os.path.splitext(p.module.strip())[1]: p.module.strip() for p in card.points if _seq_int(p.seq) in rep}
+
+
+def write_copies(card: TestCard, folder: str) -> list:
+    """Writes wiring_copies() into folder, byte for byte, where missing or out of date. <stem>__<n> files are Starfire's."""
+    made = []
+    for copy, src in wiring_copies(card).items():
+        a, b = os.path.join(folder, src), os.path.join(folder, copy)
+        if not os.path.isfile(a):
+            raise ValueError(f"{src} isn't in the modules folder")
+        with open(a, "rb") as f:
+            data = f.read()
+        if os.path.isfile(b):
+            with open(b, "rb") as f:
+                if f.read() == data:
+                    continue
+        with open(b, "wb") as f:
+            f.write(data)
+        made.append(copy)
+    return made
+
+
 def export_wiring(card: TestCard) -> str:
     """A card's wiring as a .sg script: for each point with a module, its Signals box (point references back in
-    script form) and run(module), in point order."""
+    script form) and run(module), in point order. A module on more than one point runs as <stem>__<seq> on each,
+    a copy of its file (write_copies), so the script can tell them apart."""
     pts = sorted((p for p in card.points if (p.module or "").strip()), key=lambda p: _seq_int(p.seq))
-    stems = [os.path.splitext(p.module.strip())[0] for p in pts]
-    twice = sorted({s for s in stems if stems.count(s) > 1})
-    if twice:
-        raise ValueError(f"{', '.join(twice)} runs on more than one point; a wiring script can't tell them apart")
     if not pts:
         raise ValueError("no point on this card runs a module")
+    rep = _repeats(card)
+    stem_of = {_seq_int(p.seq): os.path.splitext(p.module.strip())[0] for p in pts}
     out = [f"# {card.id}" + (f": {card.title}" if card.title else ""), ""]
-    for p, stem in zip(pts, stems):
-        box = _WIRE_POINT_REF.sub("", (p.signals or "").strip())
+    for p in pts:
+        n = _seq_int(p.seq)
+        name = rep.get(n, stem_of[n])
+        box = (p.signals or "").strip()
+        for q, alias in rep.items():                                    # 90:stft.ridge! is stft__90.ridge!
+            box = re.sub(rf"(?<![\w:.-]){q}:{re.escape(stem_of[q])}\.", f"{q}:{alias}.", box)
+        if n in rep:                                                     # its own inputs
+            box = re.sub(rf"(?<![\w:.$-]){re.escape(stem_of[n])}\.(?=[A-Za-z_]\w*\s*\))", f"{name}.", box)
+        box = _WIRE_POINT_REF.sub("", box)
         action = (p.action or "").strip().splitlines()
         if action and not box.startswith("#"):
             out.append(f"# {action[0]}")
         if box:
             out.append(box)
-        out += [f"run({stem})", ""]
+        out += [f"run({name})", ""]
     return "\n".join(out)
 
 
@@ -2330,11 +2368,12 @@ def port_map(points) -> dict:
                 j = None if r["sequence"] else where.get(c["point"])
             if j is None:
                 continue
-            for ref in c["refs"]:
+            fields = [(None, ref) for ref in c["refs"]] + [(f, ref) for bus in c.get("buses") or [] for f, refs in bus for ref in refs]
+            for field_, ref in fields:     # a bus's fields too: connect(multiplex(10:a.x!), b.bus)
                 for text in merged.get(ref, [ref]):
                     src = _ref_point(text, rows, j)
                     link = src and {"src": src[0], "out": src[1], "dst": rows[j]["seq"], "input": c["port"],
-                                    "box": r["seq"], "line": c["line"]}
+                                    "box": r["seq"], "line": c["line"], **({"field": field_} if field_ else {})}
                     if link and link not in links:
                         links.append(link)
     for l in links:       # a connection the declared ports don't allow (written in Signet code, not by the page)
@@ -2345,7 +2384,7 @@ def port_map(points) -> dict:
             l["bad"] = f"{a['module']} has no output {l['out']}"
         elif b["ports"] and l["input"] not in (ins or {}):
             l["bad"] = f"{b['module']} has no input {l['input']}"
-        elif outs and ins:
+        elif outs and ins and not l.get("field"):    # a bus takes any field
             ow, nw = outs[l["out"]], ins[l["input"]]
             n = sum(1 for k in links if k["dst"] == l["dst"] and k["input"] == l["input"])
             if not (signet._fits(ow, nw) or _mergeable(ow, nw)):
@@ -2372,7 +2411,7 @@ def port_map(points) -> dict:
             continue
         for c in conns:
             dst = c["point"] if not c["module"] else r["seq"]
-            for ref in c["refs"]:
+            for ref in c["refs"] + [ref for bus in c.get("buses") or [] for _, refs in bus for ref in refs]:
                 m = re.match(r"(\d+):", ref)
                 if m and dst and m.group(1) != dst:
                     deps.setdefault(dst, set()).add(m.group(1))
@@ -2679,7 +2718,9 @@ def export_sfx(card: dict, campaign_id: str, live, sources: bool = False) -> dic
     if not signet:
         raise ValueError(_NO_SIGNET)
     tc = TestCard.from_dict(card)
-    sx = signet.write_system(export_wiring(tc), f"{tc.id}.sg", _modules_dir(), **({"sources": True} if sources else {}))
+    code = export_wiring(tc)
+    write_copies(tc, _modules_dir())
+    sx = signet.write_system(code, f"{tc.id}.sg", _modules_dir(), **({"sources": True} if sources else {}))
     g = system_graph(card, campaign_id, live)
     sx["starfire"] = {k: g[k] for k in ("system", "card", "campaign", "boxes", "lines")}
     return sx
@@ -4183,7 +4224,9 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/export/csv":
                 self._send(200, "text/csv", export_csv(card).encode())
             elif path == "/export/wiring":
-                self._send(200, "text/plain; charset=utf-8", export_wiring(card).encode())
+                text = export_wiring(card)
+                write_copies(card, _modules_dir())          # the script runs here as it is
+                self._send(200, "text/plain; charset=utf-8", text.encode())
             elif path == "/export/print":
                 self._send(200, "text/html", export_print_html(procedure_only(card), host).encode())
             elif path == "/export/test/docx":

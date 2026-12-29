@@ -282,6 +282,16 @@ def ports_not_found(sf):
     expect(m.get("modules_dir"), "no modules_dir for the not-found message")
 
 
+
+@case
+def bus_fields_link(sf):
+    """A bus's fields are links: their outputs go live after a run, and the point waits for them."""
+    pts = [{"seq": 10, "module": "emit.py"}, {"seq": 20, "module": "scale.py", "signals": "connect(multiplex(10:emit.value!), scale.x)"}]
+    m = sf.post("/port_map", {"points": pts})
+    link = [l for l in m["links"] if l["src"] == "10" and l["dst"] == "20"]
+    expect(link and link[0]["out"] == "value" and link[0].get("field") == "emit.value" and not link[0]["bad"], f"links: {m['links']}")
+    expect(m["deps"].get("20") == ["10"], f"deps: {m['deps']}")
+
 # ---- Garnet (5.0.0) ----
 
 @case
@@ -481,9 +491,11 @@ def wiring_export(sf):
     expect(st == 200 and "connect(src.k1!, gain.k1)" in text and text.rstrip().endswith("run(gain)"), text)
     again = sf.post("/import_wiring", {"script": text, "campaign": {"id": "SC-061"}})
     expect(again.get("points") == [[10, "src.sg"], [11, "wave.py"], [20, "gain.py"]], f"round trip {again}")
-    card["points"][1]["module"] = "src.sg"
-    st, err = sf.req("/export/wiring", card)
-    expect(st == 400 and "more than one point" in err.get("error", ""), f"duplicate module: {st} {err}")
+    card["points"][1]["module"] = "src.sg"                # a module on two points: each runs as its own copy
+    st, body = sf.req("/export/wiring", card, raw=True)
+    text = body.decode("utf-8")
+    expect(st == 200 and "run(src__10)" in text and "run(src__11)" in text and "run(src)" not in text, f"duplicate module: {st} {text}")
+    expect(all(os.path.isfile(os.path.join(sf.mods, f)) for f in ("src__10.sg", "src__11.sg")), "the copies")
 
 
 @case
