@@ -2,8 +2,8 @@
 
 # regress.py:     STARFIRE REGRESSION SUITE (LINUX AND WINDOWS, SOURCE OR BINARY)
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-12
-# VERSION:        5.0.1 (GARNET)
+# UPDATED:        2026-12-30
+# VERSION:        5.1.9 (GARNET)
 #
 
 """
@@ -700,6 +700,53 @@ def garnet_flag(sf):
         two.stop()
     expect(b"data-garnet" not in sf.req("/", raw=True)[1], "garnet without --garnet")
     expect(b"--garnet" not in subprocess.run(sf.cmd + ["--help"], capture_output=True).stdout, "--garnet in --help")
+
+
+# ---- Subsystems (5.1.9): some points of a built System, drawn with its runs ----
+
+def _sub(sf, card, pts):
+    return sf.req("/system_graph", {"card": card, "campaign": CAMP, "live": [], "points": pts})
+
+
+@case
+def subsystem_chain(sf):
+    card = {"id": CARD, "points": [{"seq": 10, "module": "emit.py"},
+                                   {"seq": 20, "module": "double.sg", "signals": "connect(10:emit.value!, double.x)"},
+                                   {"seq": 30, "module": "scale.py", "signals": "connect(20:double.y!, scale.x)"}]}
+    st, g = _sub(sf, card, ["30", "10", "20"])
+    expect(st == 200 and g["system"] == "SB-001:10,20,30" and g["parent"] == "SY-001" and len(g["lines"]) == 2
+           and "<svg" in g["svg"], f"10, 20, 30: {st} {g.get('error') or (g['system'], len(g['lines']))}")
+    st, g = _sub(sf, card, ["20", "30"])
+    expect(st == 200 and {b["label"].split(":")[0] for b in g["boxes"]} == {"20", "30"} and len(g["lines"]) == 1, f"20, 30 keeps only its own lines: {g}")
+    st, g = _sub(sf, card, ["10", "30"])
+    expect(st == 400 and g["error"] == "point 30 isn't connected to point 10 through Signals between the subsystem's points",
+           f"10 and 30 without 20: {st} {g}")
+    st, g = _sub(sf, card, ["20"])
+    expect(st == 400 and "two or more" in g["error"], f"one point: {st} {g}")
+
+
+@case
+def subsystem_fan_in_and_bus(sf):
+    card = {"id": CARD, "points": [{"seq": 10, "module": "emit.py"}, {"seq": 20, "module": "emit.py"},
+                                   {"seq": 30, "module": "scale.py", "signals": "connect(10:emit.value!, scale.x)\nconnect(20:emit.value!, scale.g)"}]}
+    st, g = _sub(sf, card, ["10", "20", "30"])
+    expect(st == 200 and len(g["lines"]) == 2, f"a fan-in is a subsystem: {st} {g.get('error')}")
+    st, g = _sub(sf, card, ["10", "20"])
+    expect(st == 400 and "point 20 isn't connected" in g["error"], f"10 and 20 meet only at 30: {st} {g}")
+    bus = {"id": CARD, "points": [{"seq": 10, "module": "emit.py"}, {"seq": 20, "module": "scale.py", "signals": "connect(multiplex(10:emit.value!), scale.x)"}]}
+    st, g = _sub(sf, bus, ["10", "20"])
+    expect(st == 200 and any(b["kind"] == "bus" for b in g["boxes"]) and len(g["lines"]) == 2, f"through a bus: {st} {g.get('error') or g['lines']}")
+
+
+@case
+def subsystem_icon_saved(sf):
+    card = {"id": "TC-051", "points": [{"seq": 10, "subsystem": True}, {"seq": 20}]}
+    expect(sf.post("/save", card).get("saved"), "card not saved")
+    back = json.loads(sf.req("/load?file=TC-051.test", raw=True)[1])
+    expect([p["subsystem"] for p in back["points"]] == [True, False], f"subsystem icons: {back['points']}")
+    page = sf.req("/test", raw=True)[1].decode()
+    expect('data-act="subsystem"' in page and 'id="buildSubsystemBtn"' in page, "no subsystem icon or BUILD SUBSYSTEM")
+    expect("openSubsystemTab" in sf.req("/", raw=True)[1].decode(), "the campaign page can't open SB- tabs")
 
 
 def main():

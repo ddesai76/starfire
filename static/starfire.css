@@ -561,6 +561,10 @@
 /* AUTORUN on, filled: magenta in Dark (Ultra), the theme's ink in Retro, NVIS and Garnet, black with white text in B/W */
 .btn.autorun-btn.on, .btn.autorun-btn.on:hover { background: var(--magenta); color: var(--bg); border-color: var(--magenta); }
 [data-theme="mono"] .btn.autorun-btn.on, [data-theme="mono"] .btn.autorun-btn.on:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
+/* A point's subsystem icon: dashed, and lit like AUTORUN while on */
+.btn.sub-btn { border-style: dashed; }
+.btn.sub-btn.on, .btn.sub-btn.on:hover { background: var(--magenta); color: var(--bg); border-color: var(--magenta); }
+[data-theme="mono"] .btn.sub-btn.on, [data-theme="mono"] .btn.sub-btn.on:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .pt-card.pt-plot { border-style: dashed; }
 .pt-card.pt-plot .pt-head { display: flex; gap: 10px; align-items: center; }
 .pt-card.pt-plot .pl-name { color: var(--magenta); font-weight: 700; }

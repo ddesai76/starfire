@@ -1,6 +1,6 @@
 # Starfire
 
-**Starfire 5.1.1 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
+**Starfire 5.1.9 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
 
 Signet, a coordination language for wiring modules written in different languages, comes built into Starfire, and also runs on its own as the `signet` command (`pipx install signet-lang`). Each point's Signals box holds the Signet that connects its module to Signals from earlier points, and a whole card can be imported from or exported as a Signet wiring script (`.sg`). A test card's modules and the Signals connecting them make up a ***System***, which Starfire draws as a block diagram.
 
@@ -202,6 +202,8 @@ Signals can be numbers, text, vectors, series, complex numbers and quaternions (
 **IMPORT WIRING (.SG)** in the campaign sidebar turns a Signet wiring script (`connect()`, `run()` and comments) into a new card. Each module gets a point: modules in series are numbered 10, 20, 30, and modules that don't feed each other share a step, 10, 11, 12. Each point's Signals box holds the `connect()`s into its module, and its action is the comment above them. The campaign gets each module pinned and scoped to its point, the card as a Test Series row, and every output a later point connects ticked live. **EXPORT WIRING (.SG)** in a card's sidebar does the reverse, one `run()` per point with a module. A wiring script names a module by its file, so a module that runs on more than one point runs on each as `<module>__<point>`, `stft__90` and `stft__91`, from a copy of its file that the export writes beside it, byte for byte (and brings up to date). Files named `<module>__<number>` are Starfire's. From a terminal, `python3 starfire.py --import-sg SCRIPT.sg [--id TC-001] [--camp SC-001.camp]` writes the card (and updates the campaign) without opening the browser.
 
 **BUILD SYSTEM** in a card's sidebar opens an `SY-xxx` tab (`TC-001` opens `SY-001`). It shows the card's modules, sources and live files, with one line per source of every `connect()`. A box is outlined by its module's last run, and a line turns amber when its source has data. Stepped feedback loops are drawn dashed. A point with no module is drawn as an operator box (amber) when its value or its status feeds another point.
+
+**Subsystems.** Light the dashed subsystem icon on two or more points (beside BRANCH and EXTEND; it stays lit until clicked again), then **BUILD SUBSYSTEM** in the sidebar opens those points of the System in an `SB-` tab (`SB-001:10,20,30`). It needs the card's System built first, and every lit point must link to another lit point through a Signal between them: point 30 fed only through point 20 can't join point 10 without 20. A subsystem is part of its card, not a card of its own, and it has no RUN: it shows the parent System's last runs.
 
 **Plots.** A `plot()` line in a Signals box draws Signals in the browser, as in Signet:
 

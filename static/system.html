@@ -85,6 +85,9 @@ async function input() {
 
 // A System opened from a saved file (.sfx, .sgx, .skx or an old .sys): redrawn by the server. Not live.
 const imported = params.get("import");
+// A subsystem (SB- tab): these points of the card's System, with the parent's runs. Nothing of its own to export.
+const subPoints = (params.get("points") || "").split(",").filter(Boolean);
+if (subPoints.length) document.querySelector(".side-title .sub").textContent = "Subsystem";
 
 async function refresh() {
   const st = document.getElementById("status");
@@ -102,7 +105,7 @@ async function refresh() {
       return;
     }
     const inp = await input();
-    const res = await fetch("/system_graph", {method: "POST", body: JSON.stringify(inp)});
+    const res = await fetch("/system_graph", {method: "POST", body: JSON.stringify(subPoints.length ? Object.assign(inp, {points: subPoints}) : inp)});
     graph = await res.json();
     if (!res.ok) throw new Error(graph.error || res.status);
     values = {};
@@ -117,7 +120,7 @@ function draw() {
   const g = graph;
   document.getElementById("title").textContent = `${g.system} | ${g.card}`;
   document.getElementById("meta").innerHTML =
-    `<span>Campaign <b>${esc(g.campaign)}</b></span><span>Generated <b>${esc(g.generated)}</b></span>`;
+    `<span>Campaign <b>${esc(g.campaign)}</b></span>${g.parent ? `<span>Part of <b>${esc(g.parent)}</b>, shown with its runs</span>` : ""}<span>Generated <b>${esc(g.generated)}</b></span>`;
   document.getElementById("errors").innerHTML = g.errors.map(e => `<div>${esc(e)}</div>`).join("");
   const canvas = document.getElementById("canvas");
   canvas.innerHTML = g.svg;   // drawn by the server, so reports print the same picture
@@ -171,7 +174,7 @@ async function showValue(i) {
   }
 }
 
-function fileName(ext) { return `${graph.campaign}-${graph.system}.${ext}`; }
+function fileName(ext) { return `${graph.campaign}-${graph.system}.${ext}`.replace(/[^A-Za-z0-9._-]/g, "_"); }
 
 function download(blob, name) {
   const a = document.createElement("a");
@@ -226,10 +229,11 @@ document.getElementById("sysBtn").addEventListener("click", async () => {
   }
 });
 // In a campaign's SY tab: + append adds this System to the campaign report, while its SR tab is open.
-window.setAppendVisible = on => { document.getElementById("appendBtn").style.display = on && !imported ? "" : "none"; };
+window.setAppendVisible = on => { document.getElementById("appendBtn").style.display = on && !imported && !subPoints.length ? "" : "none"; };
 try { window.setAppendVisible(!imported && window.parent !== window && window.parent.srIsOpen && window.parent.srIsOpen()); } catch (e) {}
 if (imported) document.getElementById("refreshBtn").style.display = document.getElementById("sysBtn").style.display =
   document.getElementById("sourcesBox").style.display = "none";
+if (subPoints.length) document.getElementById("sysBtn").style.display = document.getElementById("sourcesBox").style.display = "none";
 document.getElementById("appendBtn").addEventListener("click", () => {
   if (graph) document.getElementById("status").textContent = window.parent.srAppend({type: "system", card: graph.card});
 });
@@ -237,7 +241,7 @@ document.getElementById("appendBtn").addEventListener("click", () => {
 async function renderExtensions() {
   const box = document.getElementById("extBtns");
   box.innerHTML = "";
-  if (imported) return;
+  if (imported || subPoints.length) return;
   let used = [];
   try { used = window.parent.getUsedExtensions(); } catch (e) { return; }
   if (!used.length) return;

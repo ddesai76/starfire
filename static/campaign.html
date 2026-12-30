@@ -841,6 +841,21 @@ function openSystemTab(testId) {
   switchTab(key);
 }
 window.openSystemTab = openSystemTab;
+window.systemTabOpen = testId => openTabs.some(t => t.key === "system-" + testId.replace(/[^A-Za-z0-9._-]/g, "_"));
+// Subsystem (SB) tabs: some points of a built System, drawn from the parent's runs; no card or run of their own.
+function openSubsystemTab(testId, pts) {
+  const key = "subsystem-" + testId.replace(/[^A-Za-z0-9._-]/g, "_") + "-" + pts.join("_");
+  if (!openTabs.some(t => t.key === key)) {
+    openTabs.push({key, label: "SB-" + systemIdFor(testId).slice(3) + ":" + pts.join(",")});
+    const panel = document.createElement("div");
+    panel.className = "test-panel";
+    panel.id = "panel-" + key;
+    panel.innerHTML = `<iframe class="sy-frame" src="/system?card=${encodeURIComponent(testId)}&campaign=${encodeURIComponent(camp.id || "")}&points=${encodeURIComponent(pts.join(","))}"></iframe>`;
+    document.getElementById("panels").appendChild(panel);
+  }
+  switchTab(key);
+}
+window.openSubsystemTab = openSubsystemTab;
 // ---- Plot (PL) tabs: one per plot point of a card, drawn by plot.html; a card's page opens them itself ----
 function openPlotTab(testId, point, title, show) {
   const key = "plot-" + testId.replace(/[^A-Za-z0-9._-]/g, "_") + "-" + point;

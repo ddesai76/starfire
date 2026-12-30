@@ -2,8 +2,8 @@
 
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-29
-# VERSION:        5.1.1 (GARNET)
+# UPDATED:        2026-12-30
+# VERSION:        5.1.9 (GARNET)
 #
 
 """
@@ -85,6 +85,7 @@ class TestPoint:
     module: str = ""                                 # the module the point runs, and its arguments
     args: str = ""
     autorun: bool = False                            # RUN on an AUTORUN point runs the later AUTORUN points too
+    subsystem: bool = False                          # lit for BUILD SUBSYSTEM
 
 
 def _normalize_pair_list(items: list, width: int) -> list:
@@ -2593,6 +2594,43 @@ def system_graph(card: dict, campaign_id: str, live) -> dict:
             "boxes": list(boxes.values()), "lines": lines, "errors": errors}
 
 
+def sb_id(card_id: str, pts) -> str:
+    return "SB-" + sy_id(card_id)[3:] + ":" + ",".join(pts)
+
+
+def subsystem_graph(g: dict, pts) -> dict:
+    """Part of a built System: the boxes of the given points (and buses into them) and the lines among them, with the
+    parent's run states. Each point must join the others through Signals between them; Signals from other points
+    don't count. Raises ValueError otherwise."""
+    pts = sorted(dict.fromkeys(str(p) for p in pts), key=lambda q: int(q) if q.isdigit() else 0)
+    if len(pts) < 2:
+        raise ValueError("a subsystem needs two or more points")
+    at = {b["id"]: b["point"] for b in g["boxes"] if b["kind"] in ("module", "operator")}
+    at |= {b["id"]: m.group(1) for b in g["boxes"] if b["kind"] == "missing" and (m := re.match(r"(\d+):", b["label"]))}   # not run yet
+    into = {ln["from"]: ln["to"] for ln in g["lines"] if ln.get("bus")}    # a bus box -> the box it feeds
+    near = {p: set() for p in pts}
+    for ln in g["lines"]:
+        a, b = at.get(ln["from"]), at.get(into.get(ln["to"], ln["to"]))
+        if a in near and b in near and a != b:
+            near[a].add(b)
+            near[b].add(a)
+    seen, todo = {pts[0]}, [pts[0]]
+    while todo:
+        for q in near[todo.pop()] - seen:
+            seen.add(q)
+            todo.append(q)
+    apart = [p for p in pts if p not in seen]
+    if apart:
+        raise ValueError(f"point{'s' if len(apart) > 1 else ''} {', '.join(apart)} {'aren' if len(apart) > 1 else 'isn'}'t "
+                         f"connected to point {pts[0]} through Signals between the subsystem's points")
+    keep = {i for i, p in at.items() if p in near}
+    keep |= {i for i, to in into.items() if to in keep}
+    errors = [e for e in g["errors"] if (m := re.match(r"point (\d+)\b", e)) is None or m.group(1) in near]
+    return dict(g, system=sb_id(g["card"], pts), parent=g["system"], points=pts, errors=errors,
+                boxes=[b for b in g["boxes"] if b["id"] in keep],
+                lines=[ln for ln in g["lines"] if ln["from"] in keep and ln["to"] in keep])
+
+
 # Plots: plot() lines in a card's Signals boxes, each page drawn in a PL- tab by Signet's plot.js (see README.md, Plots)
 def card_plots(card: dict) -> dict:
     """The card's plot points, derived each time and never saved: {"points": [{seq, name, title, lines: [{box, line,
@@ -4268,8 +4306,13 @@ class _Handler(BaseHTTPRequestHandler):
         # Connection checkboxes: {"points": [{seq, module, signals}]}
         elif path == "/port_map":
             self._send_json(200, port_map(data.get("points") or []))
-        elif path == "/system_graph":
+        elif path == "/system_graph":      # with "points": that subsystem of the card's System
             g = system_graph(data.get("card") or {}, str(data.get("campaign") or ""), data.get("live") or [])
+            try:
+                g = subsystem_graph(g, data["points"]) if data.get("points") else g
+            except ValueError as e:
+                self._send_json(400, {"error": str(e)})
+                return
             self._send_json(200, dict(g, svg=system_svg(g), signals=system_signals_html(g)))
         # An extension started: {id, card, campaign, live} (card only for one that opens sfx)
         elif path == "/launch_extension":
