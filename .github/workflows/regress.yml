@@ -1,10 +1,12 @@
-# regress.yml: Starfire regression suite (tests/regress.py) on Linux, Windows and macOS from source, and as a built binary on Linux and Windows
+# regress.yml: Starfire Garnet regression suite (garnet/tests/regress.py) on Linux, Windows and macOS from source, and as a built binary on Linux and Windows
 name: regress
 
 on:
   push:
     branches: ['**']      # a v* tag runs it through release.yml instead
+    paths-ignore: ['deneb/**']
   pull_request:
+    paths-ignore: ['deneb/**']
   workflow_dispatch:
   workflow_call:
 
@@ -16,6 +18,9 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: garnet
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -27,13 +32,13 @@ jobs:
       - name: Regress (source)
         run: python tests/regress.py starfire.py
 
-      - name: Build (starfi.sh)
+      - name: Build (garnet.sh)
         if: runner.os == 'Linux'
-        run: bash starfi.sh --build
-      - name: Build (starfire.ps1)
+        run: bash garnet.sh --build
+      - name: Build (garnet.ps1)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: ./starfire.ps1 -Build
+        run: ./garnet.ps1 -Build
 
       - name: Regress (binary)
         if: runner.os != 'macOS'
@@ -44,5 +49,5 @@ jobs:
         if: always()
         with:
           name: starfire-${{ matrix.os }}
-          path: dist/starfire*
+          path: garnet/dist/starfire*
           if-no-files-found: ignore

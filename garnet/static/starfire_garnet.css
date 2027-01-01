@@ -1,4 +1,4 @@
-/* Fonts ship in static/fonts (SIL OFL; DejaVu's licence beside them), so Starfire works air-gapped */
+/* starfire_garnet.css: Starfire Garnet's styles and themes. Fonts ship in static/fonts (SIL OFL; DejaVu's license beside them), so Starfire works air-gapped */
 @font-face { font-family: "B612 Mono"; font-weight: 400; src: url("/static/fonts/b612-mono-latin-400-normal.woff2") format("woff2"); }
 @font-face { font-family: "B612 Mono"; font-weight: 700; src: url("/static/fonts/b612-mono-latin-700-normal.woff2") format("woff2"); }
 @font-face { font-family: "B612"; font-weight: 400; src: url("/static/fonts/b612-latin-400-normal.woff2") format("woff2"); }
@@ -629,7 +629,7 @@ html[data-ink="tetra"]:not([data-theme]) ::selection { background: rgba(255,0,25
 [data-theme="mono"]:not([data-ink]) :is(input, select, textarea, .btn, .tab-btn, .pt-card) { border-width: 1.5px; }
 [data-theme="mono"][data-ink="retro"] { --ink:#FFB300; --paper:#0B0A0C; }    /* Retro: amber */
 [data-theme="mono"][data-ink="nvis"] { --ink:#39FF14; --paper:#0B0A0C; }     /* NVIS green on Retro's background */
-[data-theme="mono"][data-ink="garnet"] { --ink:#FF3360; --paper:#0B0C10; }   /* Garnet, at Retro's and NVIS's brightness */
+[data-theme="mono"][data-ink="garnet"] { --ink:#FF3360; --paper:#0A0B0F; }   /* Garnet, at Retro's and NVIS's brightness; paper halfway to their obsidian */
 [data-theme="mono"] ::selection { background: var(--ink); color: var(--paper); }
 [data-theme="mono"] .sig-wrap textarea::selection { background: transparent; }
 [data-theme="mono"] #modTable select { background-image: linear-gradient(45deg, transparent 50%, var(--ink) 50%),

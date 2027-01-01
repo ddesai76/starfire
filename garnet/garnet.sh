@@ -1,24 +1,25 @@
 #!/usr/bin/env bash
 #
-# starfi.sh:      BUILD AND RUN LAUNCHER (LINUX)
+# garnet.sh:      STARFIRE GARNET BUILD AND RUN LAUNCHER (LINUX)
 # AUTHOR:         DANIEL DESAI
 # UPDATED:        2027-01-01
-# VERSION:        0.4.1
+# VERSION:        0.5.0
 
 # Builds the Linux binary `starfire` (via PyInstaller) into a dist folder, and/or runs it.
-# The default dist folder is dist/.
+# The default dist folder is garnet/dist/.
 #
-# Directory structure (pre-build):
-# ├── starfi.sh
-# ├── starfire.py              (builds to starfire)
+# Directory structure (pre-build), from the repo root:
 # ├── signet.py                (optional: Signet, built into starfire; without it Signals are off)
-# └── static
-#     ├── assets
-#     │   └── icon.png          (optional; only for --install-desktop)
-#     ├── campaign.html
-#     ├── starfire.css
-#     ├── system.html
-#     └── test.html
+# └── garnet
+#     ├── garnet.sh
+#     ├── starfire.py          (builds to starfire)
+#     └── static
+#         ├── assets
+#         │   └── icon.png      (optional; only for --install-desktop)
+#         ├── campaign.html
+#         ├── starfire_garnet.css
+#         ├── system.html
+#         └── test.html
 #
 # Flags:
 #   (none)            Run only, don't build
@@ -32,12 +33,12 @@
 #                     from the PATH or downloaded). Modules sit beside the .AppImage, as beside the binary
 #
 # Typical usages:
-#   * Run from an existing dist:               bash starfi.sh
-#   * Build in an existing dist:               bash starfi.sh --clean --build
-#   * Rebuild and run in an existing dist:     bash starfi.sh --clean --all
-#   * Delete the dist folder:                  bash starfi.sh --clean
-#   * Build as a new dist:                     bash starfi.sh --build --new dist2
-#   * Build and run as a new dist:             bash starfi.sh --all --new dist2
+#   * Run from an existing dist:               bash garnet/garnet.sh
+#   * Build in an existing dist:               bash garnet/garnet.sh --clean --build
+#   * Rebuild and run in an existing dist:     bash garnet/garnet.sh --clean --all
+#   * Delete the dist folder:                  bash garnet/garnet.sh --clean
+#   * Build as a new dist:                     bash garnet/garnet.sh --build --new dist2
+#   * Build and run as a new dist:             bash garnet/garnet.sh --all --new dist2
 #
 # Output: a dist folder containing starfire.
 # Modules already in the dist folder are unaffected, unless --clean removes the folder.
@@ -111,17 +112,17 @@ if [ "$BUILD" -eq 1 ]; then
   fi
 
   missing=()
-  for f in starfire.py static/starfire.css static/test.html static/campaign.html static/system.html static/plot.html static/plotly.min.js; do
+  for f in starfire.py static/starfire_garnet.css static/test.html static/campaign.html static/system.html static/plot.html static/plotly.min.js; do
     [ -f "$f" ] || missing+=("$f")
   done
   if [ "${#missing[@]}" -gt 0 ]; then
-    echo "ERROR: missing required file(s) relative to starfi.sh:" >&2
+    echo "ERROR: missing required file(s) relative to garnet.sh:" >&2
     printf '  %s\n' "${missing[@]}" >&2
     exit 1
   fi
 
-  if [ ! -f signet.py ]; then
-    echo "NOTE: no signet.py next to starfi.sh -- building without Signet, so Signals are off." >&2
+  if [ ! -f ../signet.py ]; then
+    echo "NOTE: no signet.py at the repo root -- building without Signet, so Signals are off." >&2
   fi
 
   if [ "$CLEAN" -eq 1 ]; then
@@ -145,6 +146,7 @@ if [ "$BUILD" -eq 1 ]; then
   pyinstaller --onefile --name starfire \
     --add-data "$(pwd)/static:static" \
     --add-data "$(pwd)/starfire.py:." \
+    --paths "$(cd .. && pwd)" \
     --distpath "$(pwd)/$DIST" \
     --workpath "$WORKDIR" \
     --specpath "$WORKDIR" \
@@ -159,7 +161,7 @@ if [ "$BUILD" -eq 1 ]; then
     cp "$DIST/starfire" "$APPDIR/usr/bin/starfire"
     printf '#!/bin/sh\nexec "$(dirname "$(readlink -f "$0")")/usr/bin/starfire" "$@"\n' > "$APPDIR/AppRun"
     chmod +x "$APPDIR/AppRun"
-    printf '[Desktop Entry]\nType=Application\nName=STARFIRE\nExec=starfire\nIcon=starfire\nTerminal=false\nCategories=Development;\n' \
+    printf '[Desktop Entry]\nType=Application\nName=STARFIRE GARNET\nExec=starfire\nIcon=starfire\nTerminal=false\nCategories=Development;\n' \
       > "$APPDIR/starfire.desktop"
     if [ -f static/assets/icon.png ]; then
       cp static/assets/icon.png "$APPDIR/starfire.png"
@@ -186,7 +188,7 @@ if [ "$BUILD" -eq 1 ]; then
     if [ -n "$ICON" ]; then
       ICON_DIR="$HOME/.local/share/icons"
       mkdir -p "$ICON_DIR"
-      ICON_DEST="$ICON_DIR/starfire.${ICON##*.}"
+      ICON_DEST="$ICON_DIR/starfire-garnet.${ICON##*.}"
       cp "$ICON" "$ICON_DEST"
 
       # Linux binaries can't embed an icon, so this is the closest equivalent;
@@ -198,12 +200,13 @@ if [ "$BUILD" -eq 1 ]; then
 
     DESKTOP_DIR="$HOME/.local/share/applications"
     mkdir -p "$DESKTOP_DIR"
-    DESKTOP_FILE="$DESKTOP_DIR/starfire.desktop"
+    DESKTOP_FILE="$DESKTOP_DIR/starfire-garnet.desktop"
+    rm -f "$DESKTOP_DIR/starfire.desktop"   # the entry starfi.sh made before 5.3.3
 
     cat > "$DESKTOP_FILE" <<EOF
 [Desktop Entry]
 Type=Application
-Name=STARFIRE
+Name=STARFIRE GARNET
 Comment=Test campaign and test card designer with modules and signals
 Exec=$BINARY
 Path=$RUNDIR
@@ -218,7 +221,7 @@ EOF
     fi
 
     echo
-    echo "Installed. STARFIRE should now appear in your application menu/search --"
+    echo "Installed. STARFIRE GARNET should now appear in your application menu/search --"
     echo "right-click it there to pin it to the dash/sidebar."
     echo "Working directory: $RUNDIR"
     echo "Binary:            $BINARY"

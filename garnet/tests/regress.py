@@ -3,7 +3,7 @@
 # regress.py:     STARFIRE REGRESSION SUITE (LINUX AND WINDOWS, SOURCE OR BINARY)
 # AUTHOR:         DANIEL DESAI
 # UPDATED:        2027-01-01
-# VERSION:        5.3.0 (GARNET)
+# VERSION:        5.3.3 (GARNET)
 #
 
 """
@@ -11,8 +11,8 @@ Starts Starfire in a scratch folder and drives it through its HTTP API. Must sta
 from source and on the built binary. Its modules are its own (below), not the examples in modules/.
 Standard library only.
 
-    python tests/regress.py starfire.py            # from source (copies starfire.py, signet.py, static/)
-    python tests/regress.py dist/starfire[.exe]    # a built binary
+    python tests/regress.py starfire.py            # from garnet/, from source (copies starfire.py, static/ and the root's signet.py)
+    python tests/regress.py dist/starfire[.exe]    # from garnet/, a built binary
     python tests/regress.py starfire.py -k gain    # only cases whose name contains "gain"
 """
 
@@ -207,7 +207,7 @@ def live_of(r, point, card=CARD):
 
 @case
 def pages(sf):
-    for page in ("/", "/test", "/system", "/static/starfire.css"):
+    for page in ("/", "/test", "/system", "/static/starfire_garnet.css"):
         st, body = sf.req(page, raw=True)
         expect(st == 200 and len(body) > 100, f"GET {page}: {st}")
     st, body = sf.req("/test", raw=True)
@@ -628,7 +628,7 @@ def static_offline(sf):
                     ("/static/fonts/b612-mono-latin-400-normal.woff2", "font/woff2")):
         r = urllib.request.urlopen(f"http://localhost:{sf.port}{f}", timeout=60)
         expect(r.headers.get_content_type() == kind, f"{f} served as {r.headers.get_content_type()}")
-    for page in ("/", "/test", "/system", "/plot", "/static/starfire.css"):
+    for page in ("/", "/test", "/system", "/plot", "/static/starfire_garnet.css"):
         body = sf.req(page, raw=True)[1].decode("utf-8", "replace")
         expect(not re.search(r"(src|href)=[\"']https?://|url\([\"']?https?://|@import", body), f"{page} loads from the network")
     expect(sf.req("/static/../starfire.py", raw=True)[0] == 404, "static served a file outside static/")
@@ -894,7 +894,7 @@ def hlc_real(sf):
 
 @case
 def hliuth_cyan(sf):
-    css = sf.req("/static/starfire.css", raw=True)[1].decode()
+    css = sf.req("/static/starfire_garnet.css", raw=True)[1].decode()
     root = css[css.index(":root"):css.index("}", css.index(":root"))]
     expect("--hl:#35D6E6" in root.replace(" ", ""), "Hliuth isn't cyan in Dark")
     expect(".mod-hl { color: var(--hl); }" in css and '.pin-btn[data-kind="hl"]' in css, "Hliuth's colour isn't used")
@@ -904,7 +904,7 @@ def hliuth_cyan(sf):
 
 @case
 def tetra_theme(sf):
-    css = sf.req("/static/starfire.css", raw=True)[1].decode()
+    css = sf.req("/static/starfire_garnet.css", raw=True)[1].decode()
     block = css[css.index('html[data-ink="tetra"]:not([data-theme]) {'):]
     block = block[:block.index("}")].replace(" ", "")
     for c in ("--bg:#060B16", "--ebl:#FFB000", "--gb:#02B7AA", "--bl:#20A1D8", "--magenta:#FF00FF"):
@@ -914,10 +914,26 @@ def tetra_theme(sf):
         expect('if (v === "tetra") r.ink = v;' in sf.req(page, raw=True)[1].decode(), f"{page} doesn't apply Tetra")
 
 
+
+@case
+def signet_at_repo_root(sf):
+    # 5.3.3: starfire.py in garnet/ runs in place and finds signet.py at the repo root
+    root = os.path.dirname(os.path.dirname(sf.target))
+    if sf.frozen or os.path.isfile(os.path.join(os.path.dirname(sf.target), "signet.py")) \
+            or not os.path.isfile(os.path.join(root, "signet.py")):
+        raise Skip("from source in the repo only")
+    cwd = os.path.join(os.path.dirname(sf.cwd), "in-place")
+    os.makedirs(cwd)
+    two = Starfire([sys.executable, sf.target], cwd)
+    try:
+        expect(b"const SIGNET_AVAILABLE = true" in two.req("/test", raw=True)[1], "starfire.py in garnet/ didn't find the root's signet.py")
+    finally:
+        two.stop()
+
 @case
 def signet_version_named(sf):
     # The bundled signet.py, SIGNET.md and the README name one Signet (5.1.0 and 5.1.1 named one they didn't bundle)
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))   # the repo root
     read = lambda f: open(os.path.join(root, f), encoding="utf-8").read()
     ver = re.search(r'^VERSION = "([^"]+)"', read("signet.py"), re.M).group(1)
     expect(f"({ver})" in read("SIGNET.md").splitlines()[2], f"SIGNET.md isn't Signet {ver}'s README")
@@ -943,8 +959,9 @@ def main():
     else:
         src, prog = os.path.dirname(target), os.path.join(work, "app")
         shutil.copytree(os.path.join(src, "static"), os.path.join(prog, "static"))
-        for f in ("starfire.py", "signet.py"):
-            shutil.copy(os.path.join(src, f), prog)
+        shutil.copy(os.path.join(src, "starfire.py"), prog)
+        beside = os.path.join(src, "signet.py")   # else the repo root's, as starfire.py finds it
+        shutil.copy(beside if os.path.isfile(beside) else os.path.join(src, os.pardir, "signet.py"), prog)
         mods, cmd = os.path.join(prog, "dist"), [sys.executable, os.path.join(prog, "starfire.py")]
         os.makedirs(mods)
     for name, text in MODULES.items():
@@ -954,7 +971,7 @@ def main():
     os.makedirs(cwd)
     print(f"target {target}\nwork   {work}", flush=True)
     sf = Starfire(cmd, cwd)
-    sf.mods, sf.frozen = mods, frozen
+    sf.mods, sf.frozen, sf.target = mods, frozen, os.path.abspath(target)
     passed = failed = skipped = 0
     try:
         for fn in results:

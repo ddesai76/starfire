@@ -1,9 +1,9 @@
 # release.yml:    RELEASE STARFIRE FROM A TAG, ONCE THE REGRESSION PASSES
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-13
-# VERSION:        5.0.3
+# UPDATED:        2027-01-01
+# VERSION:        5.3.3
 #
-# Started by ./release.sh 5.0.N, which stamps starfire.py and pushes the tag. Runs regress.yml (source on Linux, Windows
+# Started by garnet/release.sh 5.N.N, which stamps garnet/starfire.py and pushes the tag (Deneb's tags aren't v*). Runs regress.yml (source on Linux, Windows
 # and macOS; the binaries on Linux and Windows), makes the GitHub release with the two binaries it tested, then rebuilds
 # signet-lang.org through its Cloudflare deploy hook (secret SITE_DEPLOY_HOOK; skipped if unset), so /starfire shows it.
 
@@ -23,11 +23,11 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - name: The tag is starfire.py's version
+      - name: The tag is garnet/starfire.py's version
         run: |
-          V=$(sed -n 's/^# VERSION: *\([0-9.]*\).*/\1/p' starfire.py | head -1)
-          [ "$GITHUB_REF_NAME" = "v$V" ] || { echo "tag $GITHUB_REF_NAME is not v$V (starfire.py)"; exit 1; }
-          NAME=$(sed -n 's/^# VERSION: *[0-9.]* *(\(.*\)).*/\1/p' starfire.py | head -1)
+          V=$(sed -n 's/^# VERSION: *\([0-9.]*\).*/\1/p' garnet/starfire.py | head -1)
+          [ "$GITHUB_REF_NAME" = "v$V" ] || { echo "tag $GITHUB_REF_NAME is not v$V (garnet/starfire.py)"; exit 1; }
+          NAME=$(sed -n 's/^# VERSION: *[0-9.]* *(\(.*\)).*/\1/p' garnet/starfire.py | head -1)
           echo "TITLE=Starfire $V${NAME:+ ($(echo "$NAME" | sed 's/.*/\L&/; s/^./\U&/'))}" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@v4
         with:

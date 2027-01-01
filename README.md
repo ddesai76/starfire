@@ -1,12 +1,29 @@
 # Starfire
 
-**Starfire 5.3.0 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
+Starfire comes in two editions, kept in this repository:
+
+| Edition | Version | License | Where |
+|---|---|---|---|
+| **Garnet** | 5.3.3 | Apache 2.0 | `garnet/`. Runs in a browser; this README covers it. |
+| **Deneb** | 6.0.0, coming | FSL-1.1-ALv2 (source-available) | `deneb/`. Nothing to build yet; see Deneb, below. |
+
+**Starfire 5.3.3 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
 
 Signet, a coordination language for wiring modules written in different languages, comes built into Starfire, and also runs on its own as the `signet` command (`pipx install signet-lang`). Each point's Signals box holds the Signet that connects its module to Signals from earlier points, and a whole card can be imported from or exported as a Signet wiring script (`.sg`). A test card's modules and the Signals connecting them make up a ***System***, which Starfire draws as a block diagram.
 
 Together, Starfire and Signet enable a test evolution to be organized, visualized, and evaluated as a ***System of Signals***.
 
 For further detail, see *The Signet Programming Language* (Daniel Desai, 2026), Chapters 11–15.
+
+## What's new in 5.3.3
+
+- **The repository is laid out for two editions:** Garnet moved into `garnet/` (with its history), and `deneb/` holds Deneb's version and license. `signet.py`, `SIGNET.md` and the example `modules/` are shared, at the root.
+- `starfi.sh` is now `garnet/garnet.sh`, `starfire.ps1` is `garnet/garnet.ps1` and `release.sh` is `garnet/release.sh`. Their flags are the same.
+- Run from source, `garnet/starfire.py` finds `signet.py` at the repo root.
+- `--install-desktop` adds **STARFIRE GARNET** to the application menu (`starfire-garnet.desktop`), and removes the STARFIRE entry earlier builds added.
+- A `.gitignore` for build output.
+- `starfire.css` is now `starfire_garnet.css` (Deneb will have its own).
+- The Garnet theme's background is a little darker, `#0A0B0F`, halfway to Retro's and NVIS's.
 
 ## What's new in 5.3.0
 
@@ -38,22 +55,23 @@ For further detail, see *The Signet Programming Language* (Daniel Desai, 2026), 
 
 | File | What it is |
 |---|---|
-| `starfire.py` | Server and application |
-| `starfi.sh` | Builds/runs the Linux binary `starfire` (PyInstaller) |
-| `starfire.ps1` | Builds/runs the Windows binary `starfire.exe` (PyInstaller) |
-| `static/starfire.css` | Styles |
-| `static/campaign.html` | Campaign page |
-| `static/test.html` | Test card page |
-| `static/system.html` | System visualizer |
-| `static/plot.html` | Plot pages (`PL-` tabs) |
-| `static/plotly.min.js` | plotly.js, for plot pages (MIT) |
-| `static/fonts/` | B612, B612 Mono and Intel One Mono (OFL), DejaVu Sans Mono, with their licenses |
-| `signet.py` | Signet 27 (27.1.0.0), built in (see `SIGNET.md`) |
-| `modules/` | Example modules (see `modules/MODULES.md`) |
-| `tests/regress.py` | Regression suite over the HTTP API, from source or a built binary |
+| `signet.py` | Signet 27 (27.1.0.0), built in (see `SIGNET.md`); shared |
+| `modules/` | Example modules (see `modules/MODULES.md`); shared |
+| `garnet/starfire.py` | Server and application |
+| `garnet/garnet.sh` | Builds/runs the Linux binary `starfire` (PyInstaller) |
+| `garnet/garnet.ps1` | Builds/runs the Windows binary `starfire.exe` (PyInstaller) |
+| `garnet/static/starfire_garnet.css` | Styles |
+| `garnet/static/campaign.html` | Campaign page |
+| `garnet/static/test.html` | Test card page |
+| `garnet/static/system.html` | System visualizer |
+| `garnet/static/plot.html` | Plot pages (`PL-` tabs) |
+| `garnet/static/plotly.min.js` | plotly.js, for plot pages (MIT) |
+| `garnet/static/fonts/` | B612, B612 Mono and Intel One Mono (OFL), DejaVu Sans Mono, with their licenses |
+| `garnet/tests/regress.py` | Regression suite over the HTTP API, from source or a built binary |
 | `.github/workflows/regress.yml` | Runs on Linux, Windows and macOS |
-| `release.sh` | Releases Starfire in one step: `./release.sh 5.N.N "message"` |
+| `garnet/release.sh` | Releases Garnet in one step: `garnet/release.sh 5.N.N "message"` |
 | `.github/workflows/release.yml` | Makes a GitHub release, with both binaries, from a `v*` tag once the regression passes, then rebuilds signet-lang.org |
+| `deneb/` | Starfire Deneb: `VERSION` and `LICENSE` for now |
 
 ## Requirements
 
@@ -62,7 +80,7 @@ Starfire runs on Linux and Windows. It needs:
 - Python 3 (on Windows, from python.org or winget, not the Microsoft Store stub)
 - `python-docx` (`.docx` export)
 - NumPy 2 or later (Python modules that pass arrays)
-- `signet.py`, which comes with Starfire (or from the [Signet repo](https://github.com/ddesai76/signet)), next to `starfire.py`. Without it, Starfire builds and runs as usual, but the Signals box, live list, System diagrams, plots and stamping are off.
+- `signet.py`, which comes with Starfire at the repo root (or from the [Signet repo](https://github.com/ddesai76/signet)); `starfire.py` also finds it beside itself. Without it, Starfire builds and runs as usual, but the Signals box, live list, System diagrams, plots and stamping are off.
 - To build the binary, PyInstaller.
 
 ```sh
@@ -74,64 +92,65 @@ python3 -m pip install python-docx numpy pyinstaller      # Windows: python -m p
 From source:
 
 ```sh
-python3 starfire.py [--port <n>] [--no-browser]     # → http://localhost:5791
-python starfire.py [--port <n>] [--no-browser]      # Windows
+python3 garnet/starfire.py [--port <n>] [--no-browser]     # → http://localhost:5791
+python garnet\starfire.py [--port <n>] [--no-browser]      # Windows
 ```
 
 Starfire prints its working folder (where cards, campaigns and run outputs go: the folder it was started in) and its modules folder. If Starfire is already running in the same folder, a second copy opens that one instead; if it is running in another folder, the second copy starts on the next free port.
 
-Or build and run the standalone binary with `starfi.sh`:
+Or build and run the standalone binary with `garnet/garnet.sh`:
 
 ```sh
-bash starfi.sh                     # run dist/starfire (no build)
-bash starfi.sh --build             # build only
-bash starfi.sh --all               # build, then run
-bash starfi.sh --clean --all       # delete dist/, then build and run
-bash starfi.sh --clean             # just delete dist/
-bash starfi.sh --all --new dist2   # build and run in dist2/
-bash starfi.sh --build --install-desktop   # also add a menu entry
+bash garnet/garnet.sh                     # run garnet/dist/starfire (no build)
+bash garnet/garnet.sh --build             # build only
+bash garnet/garnet.sh --all               # build, then run
+bash garnet/garnet.sh --clean --all       # delete garnet/dist/, then build and run
+bash garnet/garnet.sh --clean             # just delete garnet/dist/
+bash garnet/garnet.sh --all --new dist2   # build and run in garnet/dist2/
+bash garnet/garnet.sh --build --install-desktop   # also add STARFIRE GARNET to the menu
 ```
 
-The build puts `starfire` into `dist/`. If `signet.py` is next to `starfi.sh`, Signet is built in, so the binary needs nothing else.
+The build puts `starfire` into `garnet/dist/`. If `signet.py` is at the repo root, Signet is built in, so the binary needs nothing else.
 
 - `--new` needs `--build` or `--all`, and `--clean` has no effect with it.
-- `--clean` also deletes any modules already in `dist/`.
-- `--install-desktop` uses `static/assets/icon.png` for the menu entry, if present.
+- `--clean` also deletes any modules already in `garnet/dist/`.
+- `--install-desktop` uses `garnet/static/assets/icon.png` for the menu entry, if present.
 
-On Windows, `starfire.ps1` does the same in PowerShell and builds `dist\starfire.exe`:
+On Windows, `garnet\garnet.ps1` does the same in PowerShell and builds `garnet\dist\starfire.exe`:
 
 ```powershell
-.\starfire.ps1                      # run dist\starfire.exe (no build)
-.\starfire.ps1 -Build               # build only
-.\starfire.ps1 -All                 # build, then run
-.\starfire.ps1 -Clean -All          # delete dist\, then build and run
-.\starfire.ps1 -Clean               # just delete dist\
-.\starfire.ps1 -All -New dist2      # build and run in dist2\
+.\garnet\garnet.ps1                      # run garnet\dist\starfire.exe (no build)
+.\garnet\garnet.ps1 -Build               # build only
+.\garnet\garnet.ps1 -All                 # build, then run
+.\garnet\garnet.ps1 -Clean -All          # delete garnet\dist\, then build and run
+.\garnet\garnet.ps1 -Clean               # just delete garnet\dist\
+.\garnet\garnet.ps1 -All -New dist2      # build and run in garnet\dist2\
 ```
 
-If scripts are blocked, run it as `powershell -ExecutionPolicy Bypass -File starfire.ps1 -All`. There is no `--install-desktop`: pin `starfire.exe` to Start instead.
+If scripts are blocked, run it as `powershell -ExecutionPolicy Bypass -File garnet\garnet.ps1 -All`. There is no `--install-desktop`: pin `starfire.exe` to Start instead.
 
 Folder layout before a build:
 
 ```
-├── starfi.sh          (Linux)
-├── starfire.ps1       (Windows)
-├── starfire.py
-├── signet.py          (optional)
-└── static
-    ├── assets/icon.png    (optional)
-    ├── campaign.html
-    ├── fonts/
-    ├── plot.html
-    ├── plotly.min.js
-    ├── starfire.css
-    ├── system.html
-    └── test.html
+├── signet.py              (optional)
+└── garnet
+    ├── garnet.sh          (Linux)
+    ├── garnet.ps1         (Windows)
+    ├── starfire.py
+    └── static
+        ├── assets/icon.png    (optional)
+        ├── campaign.html
+        ├── fonts/
+        ├── plot.html
+        ├── plotly.min.js
+        ├── starfire_garnet.css
+        ├── system.html
+        └── test.html
 ```
 
 Modules go in `dist/` beside `starfire.py`, or beside the `starfire` binary. For your own work, keep a project folder holding the binary and its modules; a `dist/` folder beside the binary is used instead, if there is one. A file that isn't a module (a wiring script, a helper tool) can be kept out of the module lists with **EXCLUDE**, under **Files in the modules folder** below the campaign's Modules table; **INCLUDE** takes it back. The buttons keep `.starfireignore` in the modules folder, which can also hold file-name patterns written by hand, one a line, such as `*.sg`.
 
-Each push runs `tests/regress.py` (GitHub Actions) from source on Linux, Windows and macOS, and against the built binary on Linux and Windows, and must stay at 0 failed. It brings its own small modules, so it doesn't depend on the examples in `modules/`. A release is one command, `./release.sh 5.N.N "message"`: it stamps `starfire.py`, runs the regression, commits, pushes and tags. The tag starts `release.yml`, which runs the regression on every platform, publishes the release with the Linux and Windows binaries it tested, and rebuilds signet-lang.org so its Starfire page shows the new version. To run it yourself: `python3 tests/regress.py starfire.py` or `python3 tests/regress.py dist/starfire` (add `-k gain` for just the cases named gain).
+Each push runs `garnet/tests/regress.py` (GitHub Actions) from source on Linux, Windows and macOS, and against the built binary on Linux and Windows, and must stay at 0 failed. It brings its own small modules, so it doesn't depend on the examples in `modules/`. A release is one command, `garnet/release.sh 5.N.N "message"`: it stamps `garnet/starfire.py`, runs the regression, commits, pushes and tags. The tag starts `release.yml`, which runs the regression on every platform, publishes the release with the Linux and Windows binaries it tested, and rebuilds signet-lang.org so its Starfire page shows the new version. To run it yourself, from `garnet/`: `python3 tests/regress.py starfire.py` or `python3 tests/regress.py dist/starfire` (add `-k gain` for just the cases named gain).
 
 ## Campaigns
 
@@ -296,7 +315,7 @@ Starfire runs in dark mode by default. Its palette follows military night-vision
 | NVIS | NVIS green `#39FF14` on `#0B0A0C` |
 | Tetra | Dark's layout in four colors on `#060B16`: amber `#FFB000`, teal `#02B7AA`, cyan `#20A1D8` and magenta `#FF00FF` |
 
-B/W, Retro and NVIS each draw everything in one color (their `--ink`) on one background (`--paper`), set in `static/starfire.css`. Report previews stay black on white in all three, as printed.
+B/W, Retro and NVIS each draw everything in one color (their `--ink`) on one background (`--paper`), set in `garnet/static/starfire_garnet.css`. Report previews follow the theme; printed reports are black on white.
 
 | Color | Hex | Used for |
 |---|---|---|
@@ -315,6 +334,14 @@ B/W, Retro and NVIS each draw everything in one color (their `--ink`) on one bac
 
 The server listens on `localhost` only. POST requests must carry a JSON content type and Starfire's own `Host` header, which blocks cross-site requests and DNS rebinding. Modules are ordinary programs run with your permissions, so only put trusted code in `dist/`.
 
+## Deneb
+
+Starfire Deneb (6.0.0) will be developed in `deneb/`. It has nothing to build yet: `deneb/VERSION` holds its version and `deneb/LICENSE` its license. Garnet's CI skips changes under `deneb/`.
+
 ## License
 
-Apache 2.0. Software is provided "as is", without warranty of any kind. See `LICENSE`.
+- **Garnet**, and everything outside `deneb/`: Apache 2.0. See `LICENSE`.
+- **Deneb** (`deneb/`): the Functional Source License, Version 1.1, with Apache 2.0 as its future license (FSL-1.1-ALv2). See `deneb/LICENSE`.
+- **`signet.py`** is Signet, MIT-licensed in the [Signet repo](https://github.com/ddesai76/signet).
+
+Software is provided "as is", without warranty of any kind.

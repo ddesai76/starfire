@@ -3,7 +3,7 @@
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
 # UPDATED:        2027-01-01
-# VERSION:        5.3.0 (GARNET)
+# VERSION:        5.3.3 (GARNET)
 #
 
 """
@@ -45,6 +45,8 @@ from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
+if not getattr(sys, "frozen", False):   # from source: signet.py beside this file, else at the repo root
+    sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), os.pardir))
 try:
     import signet   # the Signet language and .sig files; optional, built into the binary when present
 except ImportError:
@@ -53,7 +55,7 @@ if signet is not None and getattr(signet, "API", None) != 2:
     print(f"starfire: ignoring {signet.__file__} (API {getattr(signet, 'API', None)}, needs 2); Signals are off", file=sys.stderr)
     signet = None
 SIGNET_AVAILABLE = signet is not None   # without it: no Signals box, live list, System Reports or stamping
-_NO_SIGNET = "Signet isn't available (no signet.py next to starfire.py when it was built), so Signals are off"
+_NO_SIGNET = "Signet isn't available (no signet.py beside starfire.py or at the repo root when it was built), so Signals are off"
 
 from docx import Document
 from docx.shared import Inches, Pt, RGBColor
@@ -253,7 +255,7 @@ def export_print_html(card: TestCard, host: str = "localhost") -> str:
 """
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{_h(card.id)} -- {_h(card.title)}</title>
-<link rel="stylesheet" href="http://{host}/static/starfire.css"></head>
+<link rel="stylesheet" href="http://{host}/static/starfire_garnet.css"></head>
 <body class="print-doc">
 <h1>{_h(card.title)}</h1>
 <div class="meta">
@@ -837,7 +839,7 @@ def export_campaign_print_html(camp: Campaign, host: str = "localhost") -> str:
     )
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{h(camp.id)} -- {h(camp.title)}</title>
-<link rel="stylesheet" href="http://{host}/static/starfire.css"></head>
+<link rel="stylesheet" href="http://{host}/static/starfire_garnet.css"></head>
 <body class="print-doc">
 <h1>{h(camp.title)}</h1>
 <div class="meta">
@@ -889,7 +891,7 @@ def export_vcrm_print_html(vcrm: dict, host: str = "localhost") -> str:
     table = _vcrm_table_html(vcrm)
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{h(vcrm['campaign_id'])} VCRM -- {h(vcrm['campaign_title'])}</title>
-<link rel="stylesheet" href="http://{host}/static/starfire.css"></head>
+<link rel="stylesheet" href="http://{host}/static/starfire_garnet.css"></head>
 <body class="print-doc">
 <h1>Verification Cross-Reference Matrix</h1>
 {table}
@@ -1350,7 +1352,7 @@ def _looks_csv(path) -> bool:
 
 def csv_plot_svg(path: str, cols: list = None) -> str:
     """One trace (csv_series' default column), or up to four of csv_y_columns' (cols), against the
-    first numeric column; several traces get classes s0-s3 (colored in starfire.css) and a legend."""
+    first numeric column; several traces get classes s0-s3 (colored in starfire_garnet.css) and a legend."""
     ok = {i for i, _ in csv_y_columns(path)}
     cols = sorted({c for c in (cols or []) if c in ok})[:4] or [None]
     return _plot_svg([s for s in (csv_series(path, y=c) for c in cols) if s])
@@ -1610,7 +1612,7 @@ def _report_page(title: str, body: str, host: str, preview: bool, appendix: str 
     script = "" if preview else "<script>window.onload = () => window.print();</script>"
     return f"""<!doctype html>
 <html><head><meta charset="utf-8"><title>{_h(title)}</title>
-<link rel="stylesheet" href="http://{host}/static/starfire.css"></head>
+<link rel="stylesheet" href="http://{host}/static/starfire_garnet.css"></head>
 <body class="print-doc report-doc{' preview' if preview else ''}">
 {body}
 {"" if preview else appendix}{script}
