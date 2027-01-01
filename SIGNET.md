@@ -1,6 +1,6 @@
 # Signet
 
-**Signet 26** (26.b.0.1.9.10) is a lightweight coordination language for building systems of programs written in any language. The programs, called ***modules***, pass results to one another as ***Signals***. Signet is the wiring between them, a typed directed multigraph where modules are nodes and Signals are arrows.
+**Signet 27** (27.1.0.0) is a lightweight coordination language for building systems of programs written in any language. The programs, called ***modules***, pass results to one another as ***Signals***. Signet is the wiring between them, a typed directed multigraph where modules are nodes and Signals are arrows.
 
 Signet was initially developed for [Starfire](https://github.com/ddesai76/starfire), an engineering environment for test and model-based design, where each test point can run a module. It also runs on its own, as wiring code in any folder of modules, or a line at a time in a REPL.
 
@@ -128,7 +128,7 @@ lineage(chart.figure!)                # Print the chain that made a Signal
 plot(chart.figure!, [title='Chart'])  # Draw a Signal in the browser
 ```
 
-Types: `int`, `float`, `num`, `bool`, `hex`, `bits::<n>`, `text`, `complex`, `quaternion`, `hypercomplex`, `vector::<type>`, `tuple`, `range`, `series::<domain>::<float|complex|quaternion>`, `stream::<domain>::<float|complex>`, `matrix::<float|complex>`, `tensor::<float|complex>`, `tessar::<float|complex>`, `bus`, or a file extension such as `csv`.
+Types: `int`, `float`, `num`, `bool`, `hex`, `bits::<n>`, `text`, `complex`, `quaternion`, `hypercomplex`, `vector::<type>`, `tuple`, `range`, `series::<domain>::<kind>` and `stream::<domain>::<kind>` (a kind is any of `float`, `complex`, `quaternion`, `vector::`, `matrix::`, `tensor::` or `tessar::`), `matrix::<float|complex>`, `tensor::<float|complex>`, `tessar::<float|complex>`, `bus`, or a file extension such as `csv`.
 
 Routing: `route(v, exit, [a, b])` fans a value out to several inputs, and `route(s, merge, [t, u])` appends Signals. Optional case markers, based on the directional cases of natural languages, specify a value as elative `ex`, ablative `ab` or allative `ad`. The Finnish-style endings `.sta`, `.lta` and `.lle` are gone (26.b.0.1.9.9): Signet stops and names the prefix to write instead.
 
@@ -138,13 +138,13 @@ Appendix A of the book has the full quick reference: 120 reserved words, the ope
 
 ### What's new
 
-Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 to 26.b.0.1.9.9, the last release that changes the language before 27.1 freezes it.
+Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 up to Signet 27 (27.1.0.0), the first stable release. 26.b.0.1.9.12 was the last release to change the language; the releases since add to the helpers, add the Tetra plot theme (26.b.0.1.9.17), and fix errors (26.b.0.1.9.18). 27.1.0.0 adds nothing new: it is 26.b.0.1.9.18 under the stable name.
 
 **Plots**
 
 | Feature | What it does |
 |---|---|
-| `plot(s!)` | Draws one or two values, Signals or not, on a page: `plot(20:x!, 20:v!, [title='Shot', style='scatter', panel='R', label='Radar'])`. What it draws follows the type: a series against its domain, a complex vector as a path, a matrix as a heat map, a tensor or tessar as a cuboid of cells (a tessar's 4th axis as color), a quaternion series as its attitude, a 3-D path, a mesh (`style='mesh'`: rows of complex nodes shaded by a vector), text in the page's header. Options: `title`, `style` (`auto`, `3D`, `line`, `scatter`, `xy`, `heat`, `mesh`), `panel` (`L`, `R`), `theme` (`Dark`, `B/W`, `Retro`, `NVIS`), `label`, `units` |
+| `plot(s!)` | Draws one or two values, Signals or not, on a page: `plot(20:x!, 20:v!, [title='Shot', style='scatter', panel='R', label='Radar'])`. What it draws follows the type: a series against its domain, a complex vector as a path, a matrix as a heat map, a tensor or tessar as a cuboid of cells (a tessar's 4th axis as color), a quaternion series as its attitude, a 3-D path, a mesh (`style='mesh'`: rows of complex nodes shaded by a vector), text in the page's header. Options: `title`, `style` (`auto`, `3D`, `line`, `scatter`, `xy`, `heat`, `mesh`), `panel` (`L`, `R`), `theme` (`Dark`, `B/W`, `Retro`, `NVIS`, `Tetra`), `label`, `units` |
 | Pages | `plot()` lines with the same `title` make one page, of up to two panels; a line without a title is a page of its own |
 | From the command line | Each page is written as `<title>.plot.json`, and, when Python's `plotly` is installed, as `<title>.html`, which works offline. In Starfire, each page is a test point of its own, drawn in a PL- tab |
 | `logo()` | Writes the aeroshock grid, the heated shock layer on the book's cover, as `logo.svg`; `logo('mark.png', 1024)` writes a PNG that many pixels square |
@@ -154,6 +154,7 @@ Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 to 26.b.
 | Feature | What it does |
 |---|---|
 | `tessar::float`, `tessar::complex` | A dense 4-D array with named axes. See Tessar |
+| Up to 4,000,000 cells | A matrix, tensor or tessar holds up to 4,000,000 cells (26.b.0.1.9.11; 1,000,000 before) |
 | `matrix::`, `tensor::` | The same with two or three axes |
 | `series2tess`, `tess2series`, `series2mat`, `mat2series`, `series2tens`, `tens2series` | Make a tessar, matrix or tensor from series, and read a series back out of one |
 | `peak`, `support`, `signature` | The strongest cell, the reach of the occupied cells, and those cells' values cropped to their bounding box, at every rank. `peak(s)` and `support(s)` work on a series (along its domain) and a vector (along its index) too |
@@ -162,6 +163,30 @@ Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 to 26.b.
 | `sync`, `window` | Act on a named array's domain axis, as on a series' |
 | Lattice marker | A tessar can say its data lies on the D4 lattice, a checkerboard of cells: `"lattice": {"type": "D4", "parity": 0}`. Written with `signals.tessar(…, lattice={"type": "D4", "parity": 0})` in Python and `tessar(…; lattice=Dict("type" => "D4", "parity" => 0))` in Julia |
 | Printing a named array | `echo` and the REPL show its shape, not every cell: `tessar::float 40x64x8x32 (distance, azimuth, altitude, doppler), 1 region` |
+
+**Series and streams of every kind** (26.b.0.1.9.12)
+
+| Feature | What it does |
+|---|---|
+| A sample of any kind | A series or stream sample can be a number (`float`, `complex`, `quaternion`), a vector of them (`vector::float`, `vector::complex`, `vector::quaternion`), or a matrix, tensor or tessar: `series::time::tessar::float`, `stream::time::vector::complex`. Every sample has the first one's shape: one vector length, or one set of axes |
+| `freeze`, `melt` | Work on every kind, so each stream kind has its series and each series kind its stream |
+| `s[i]`, `s[last]` | One sample, of its own type: `radar.frames![last]` is a tessar. `$sample(s)` reads a stream's newest the same way |
+| Window | A stream keeps 1,024 samples, or as many as fit in 4,000,000 numbers when each sample is big: 6 of a 40x64x8x32 tessar. `window` in a module's stream call can only lower it |
+| Shown by shape | `echo` shows a series of named arrays by its shape, not its cells: `series::time::tessar::float, 2 samples of 40x64x8x32 (distance, azimuth, altitude, doppler)` |
+| Ports | `in series::time::tessar::float::frames` checks the samples' kind; `series::time::tessar` takes either element type |
+| Helpers | Python: `signals.series([t1, t2], "time", x=[0.0, 0.5])` of `Tessar`s or of lists, and `stream.write(t, sample)` of any kind. Julia: the same, with `series` and `write(s, t, sample)`. C++: `signet::VectorSeries`, `ComplexVectorSeries`, `QuaternionVectorSeries`, `MatrixSeries`, `TensorSeries` and `TessarSeries` in and out, and `signet::QuaternionStream`, `VectorStream`, `TessarStream` and the rest. C, Rust, Fortran and Ada write quaternion streams: `signet_qstream_open`, `Stream::<Quaternion>`, `signet_stream_write` with a `signet_quaternion`, `Signet.Open_Quaternion` |
+| Limits | `plot` draws a series of numbers: for others, plot one sample, `plot(s[last])`. `warp`, `peak` and `support` take a series of numbers. C, Rust, Fortran and Ada read series of numbers and of vectors, and streams of numbers (from 26.b.0.1.9.13) |
+
+**Compiled modules read more** (26.b.0.1.9.13)
+
+| Feature | What it does |
+|---|---|
+| C++ stream inputs | `signet::ComplexStreamIn`, `QuaternionStreamIn`, `VectorStreamIn`, `ComplexVectorStreamIn`, `QuaternionVectorStreamIn`, `MatrixStreamIn`, `TensorStreamIn` and `TessarStreamIn` work as `StreamIn` does: `next(t, v)`, `latest(t, v)`, `window(x, v)`, `ended()`. `signet.hpp` reads them with a small JSON reader of its own, so C++ reads and writes every series and stream kind. A stream of another kind stops the module, naming both |
+| C | `signet_cstream_next` and `signet_cstream_latest` read a complex stream, `signet_qstream_next` and `signet_qstream_latest` a quaternion one. `signet_get_vseries`, `signet_get_cvseries` and `signet_get_qvseries` read a series of vectors: sample i's element k is `values[i * m + k]` |
+| Rust | `get_complex_stream` and `get_quaternion_stream`; `get_vec_series`, `get_vec_complex_series` and `get_vec_quaternion_series` give a `Series<Vec<…>>` |
+| Fortran | `signet_stream_next` and `signet_stream_latest` take a `complex(8)` or `type(signet_quaternion)` too. `signet_get` reads a `signet_vseries`, `signet_cvseries` or `signet_qvseries`: `values(:, i)` is sample i |
+| Ada | `Next` and `Latest` take a `Complex` or `Quaternion` too. `Get_Vector_Series`, `Get_Complex_Vector_Series` and `Get_Quaternion_Vector_Series`: `Values (I, K)` is sample I's element K |
+| Simpler streams | A real stream reads as complex or quaternion samples, and a complex one as quaternions |
 
 **Math**
 
@@ -198,6 +223,7 @@ Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 to 26.b.
 | Assembly modules | A module in GNU assembly, `multiply.s`, built by Signet with the C compiler and linked with the C helper: it calls `signet_get_double`, `signet_put_double` and the rest by name. See Modules |
 | Bridges | A module that is still running can hand a changing tessar to another: `signals.bridge("r1.live", t)` in Python rewrites the file whole, and `signet::bridge("r1.live", t)` in C++ reads the latest (false until it exists). A bridge isn't a Signal: Signet doesn't see or stamp it |
 | Python modules write a bus | `signals.write(port, value, "bus")` accepts a bus, as `{name: {"value", "type"}}` |
+| C++ modules read a bus | `in bus::b` and `signet::in<signet::Bus>("b")`; `b.in<double>("fea.peak")` reads a field as any input, `b.fields()` lists them, `b.has(f)` (26.b.0.1.9.16). The compiled languages' input file gives each field its own line, `b.fea.peak` |
 | A Python series of tuples | A quaternion series written as `(w, x, y, z)` tuples, at a port declared `series::<domain>::quaternion`, is stored as one |
 | Julia helper on JSON.jl | `using Signet` reads and writes Signals with JSON.jl, or with JSON3 where only it is installed |
 
@@ -225,7 +251,7 @@ Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 to 26.b.
 - `!=` says `not equal is /=`, and `else if` says `write elseif`.
 - New reserved words: `celerity`, `sync`, `status`, `plot` and `logo`; new type words: `tessar`, `matrix` and `tensor`. A module named `plot` stops with `plot is reserved: rename the module, such as chart`.
 - New built-ins, so none can be a variable name: `peak`, `support`, `signature`, `regions`, `region`, `series2tess`, `tess2series`, `series2mat`, `mat2series`, `series2tens`, `tens2series`, `exp`, `ln`, `log`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `atan2`, `floor`, `ceil`, `round`, `mod` and `proper`.
-- `status` can't be a port name.
+- `status` can't be a port name, nor (from 26.b.0.1.9.18) the helpers' own names: `write`, `series`, `stream`, `tessar`, `matrix`, `tensor` and `bridge`.
 
 ### Tessar
 
@@ -237,7 +263,7 @@ A tessar is a dense 4-D array with a name and coordinates on each axis: in effec
  "regions": [{"id": "T12345", "cells": [[16, 9, 3, 9], [16, 10, 3, 9], …]}]}
 ```
 
-Its type is `tessar::float` or `tessar::complex` (complex values are kept as `{"re", "im"}`, as elsewhere). Axis names follow the rules for a series domain, so they can't be type words, and `units` is optional. A tessar holds at most 1,000,000 cells, and a larger one is refused with a message saying so. Its .sig is plain JSON; a NumPy sidecar for larger arrays is planned.
+Its type is `tessar::float` or `tessar::complex` (complex values are kept as `{"re", "im"}`, as elsewhere). Axis names follow the rules for a series domain, so they can't be type words, and `units` is optional. A tessar holds at most 4,000,000 cells, and a larger one is refused with a message saying so. Its .sig is plain JSON; a NumPy sidecar for larger arrays is planned.
 
 `regions` is optional. Each region has an ID (a name, such as `T12345`) and the indices of its cells, counted from 0. Every listed cell must be occupied, and no cell can be in two regions. A perception stack might give each target it sees a region, so one tessar carries every target from one sensor.
 
@@ -268,7 +294,7 @@ for i = 0:length(regions(t)) - 1
 next i
 ```
 
-A tessar can carry an optional lattice marker, `"lattice": {"type": "D4", "parity": 0}`. A D4 tessar is a checkerboard: only cells whose indices, counted from 0, add up to a number of that parity (0 even, 1 odd) may be occupied, the rest staying `null`. This is how hyperdiamond, an independent C++ library for 4-D data on the D4 lattice, exchanges its data as an ordinary tessar. Signet refuses a D4 tessar with an occupied cell of the wrong parity, naming it (`line 7: perception.front! is D4 (parity 0) but cell [3, 0, 0, 0] is occupied`), and keeps the marker through stamps, `connect`, `route`, `region`, `sync` and `window`. `signature` flips the parity when its crop starts at an odd index sum, so every cell keeps its meaning. A D4 tessar's 1,000,000-cell limit counts only its lattice cells. With no marker, or `{"type": "Z4"}`, every cell may be occupied.
+A tessar can carry an optional lattice marker, `"lattice": {"type": "D4", "parity": 0}`. A D4 tessar is a checkerboard: only cells whose indices, counted from 0, add up to a number of that parity (0 even, 1 odd) may be occupied, the rest staying `null`. This is how hyperdiamond, an independent C++ library for 4-D data on the D4 lattice, exchanges its data as an ordinary tessar. Signet refuses a D4 tessar with an occupied cell of the wrong parity, naming it (`line 7: perception.front! is D4 (parity 0) but cell [3, 0, 0, 0] is occupied`), and keeps the marker through stamps, `connect`, `route`, `region`, `sync` and `window`. `signature` flips the parity when its crop starts at an odd index sum, so every cell keeps its meaning. A D4 tessar's 4,000,000-cell limit counts only its lattice cells. With no marker, or `{"type": "Z4"}`, every cell may be occupied.
 
 ### Celerity and window
 
@@ -300,7 +326,7 @@ Every module runs at the system's celerity unless it sets its own. Changing a mo
 
 Each `celerity(...)` is set once, at the top level of the wiring, with a number above 0. Streams aren't warped. Without a `window`, an input may be any length.
 
-`melt(series)` is the reverse of `freeze`: it writes a real or complex series at once as an ended, stamped stream Signal (its last 1,024 samples) and gives the stream, for a `stream::` input, `sample` or `freeze`.
+`melt(series)` is the reverse of `freeze`: it writes a series of any kind at once as an ended, stamped stream Signal (its last 1,024 samples, or as many as fit in 4,000,000 numbers) and gives the stream, for a `stream::` input, `sample` or `freeze`.
 
 Each module run gets its celerity in `SIGNET_CELERITY`: the one `celerity(module, n)` gives it, else its own, else the system's. Most modules declare none and get the system's; with no celerity anywhere, the variable isn't set. A module that makes samples can space them `1 / celerity` apart. The helpers read it: `signet.celerity()` in Python and `Signet.celerity()` in Julia (`None` or `nothing` when unset), `signet::celerity()` in C++ and `signet_celerity()` in C (0 when unset); other languages read the variable.
 
@@ -428,7 +454,7 @@ gcc -O2 -std=c11 -c -I include include/signet_asm.c -o include/signet_asm.o
 gcc -x assembler-with-cpp -I include module.s -x none include/signet_asm.o -o module -lm
 ```
 
-Streams default to a window of 1024 samples. For example, in Python:
+Streams default to a window of 1024 samples, or as many as fit in 4,000,000 numbers when each sample is a big vector or a matrix, tensor or tessar. For example, in Python:
 
 ```python
 v = signals.stream("volts", domain="time", window=1024)
@@ -454,7 +480,7 @@ signet [file] [--param NAME=VALUE] [--check] [--lineage SIG]
 | `--sources` | With `--sgx`, puts each module's source in the System file too |
 | `--toolchains` | Lists the module languages this machine can run or build, with versions |
 | `-q`, `--quiet` | Starts the REPL without its banner |
-| `--version` | Prints the version and its date: `signet 26.b.0.1.9.10 (2026-12-18)` |
+| `--version` | Prints the version and its date: `signet 27.1.0.0 (2026-12-31)` |
 
 With no file, `signet` starts the REPL.
 
@@ -494,7 +520,7 @@ $ signet
    _____ _                  __      signet-lang.org/documentation
   / ___/(_)___ _____  ___  / /_     Type :help for help, Ctrl-D to leave.
   \__ \/ / __ `/ __ \/ _ \/ __/
- ___/ / / /_/ / / / /  __/ /_       Version 26.b.0.1.9.10 (2026-12-18)
+ ___/ / / /_/ / / / /  __/ /_       Version 27.1.0.0 (2026-12-31)
 /____/_/\__, /_/ /_/\___/\__/       Linux x86_64, Python 3.12.3
        /____/
 
@@ -505,7 +531,7 @@ signet> echo(v)
 line 3: v = [1, 2, 3]
 ```
 
-In a terminal narrower than 74 columns, it prints one line instead: `Signet 26.b.0.1.9.10 (2026-12-18) on Linux x86_64, Python 3.12.3`.
+In a terminal narrower than 74 columns, it prints one line instead: `Signet 27.1.0.0 (2026-12-31) on Linux x86_64, Python 3.12.3`.
 
 Names, functions and connections carry from one entry to the next. A block runs once it is closed; a blank line inside one shows what it still lacks. Ctrl-C stops a run. `:vars` lists the variables and functions, `:clear` forgets them, `:help` lists the commands, and `:quit` or Ctrl-D leaves. Piped in (`signet < steps.sg`), it prints no prompts and exits `1` if any entry failed.
 
@@ -688,8 +714,8 @@ Names, functions and connections carry from one entry to the next. A block runs 
 | `num` | A real or complex number |
 | `quaternion` | w + xi + yj + zk |
 | `range` | {lo, hi} |
-| `series::domain::float` | Values against an axis; also complex and quaternion |
-| `stream::domain::float` | Samples that arrive while their source runs |
+| `series::domain::float` | Values against an axis; also complex, quaternion, vectors and named arrays: `series::time::tessar::float` |
+| `stream::domain::float` | Samples that arrive while their source runs, of any kind a series takes |
 | `tensor::float, tensor::complex` | A 3-D array with named axes |
 | `tessar::float, tessar::complex` | A 4-D array with named axes |
 | `text` | Text |

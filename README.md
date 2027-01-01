@@ -8,6 +8,13 @@ Together, Starfire and Signet enable a test evolution to be organized, visualize
 
 For further detail, see *The Signet Programming Language* (Daniel Desai, 2026), Chapters 11–15.
 
+## What's new in 5.2.0
+
+- **Subsystems:** light the subsystem icon on some of a card's points, then BUILD SUBSYSTEM draws just those points of its System in an `SB-` tab (see Signals and Systems, below).
+- **Tetra**, a fifth theme: amber, teal, cyan and magenta on deep-space blue. Amber leads, cyan carries headings and point numbers, teal marks focus, and magenta is kept for selection and AUTORUN. Plots drawn in Tetra are in Tetra too.
+- **IMPORT .SG** sets AUTORUN on every point it writes, so an imported card runs end to end from its first RUN.
+- Signet 27 (27.1.0.0) built in: series and streams of every kind (vectors, matrices, tensors, tessars), matrices and tessars up to 4,000,000 cells, and C++ modules that read every stream kind.
+
 ## What's new in 5.0.0 (Garnet)
 
 - **Plots:** a `plot()` line in a Signals box draws Signals on a page of their own, a plot point with its own `PL-` tab (see Plots, below). Plotly and the fonts ship with Starfire, so plots work with no network.
@@ -32,11 +39,11 @@ For further detail, see *The Signet Programming Language* (Daniel Desai, 2026), 
 | `static/plot.html` | Plot pages (`PL-` tabs) |
 | `static/plotly.min.js` | plotly.js, for plot pages (MIT) |
 | `static/fonts/` | B612, B612 Mono and Intel One Mono (OFL), DejaVu Sans Mono, with their licenses |
-| `signet.py` | Signet 26.b.0.1.9.9, built in (see `SIGNET.md`) |
+| `signet.py` | Signet 27 (27.1.0.0), built in (see `SIGNET.md`) |
 | `modules/` | Example modules (see `modules/MODULES.md`) |
 | `tests/regress.py` | Regression suite over the HTTP API, from source or a built binary |
 | `.github/workflows/regress.yml` | Runs on Linux, Windows and macOS |
-| `release.sh` | Releases Starfire in one step: `./release.sh 5.0.N "message"` |
+| `release.sh` | Releases Starfire in one step: `./release.sh 5.N.N "message"` |
 | `.github/workflows/release.yml` | Makes a GitHub release, with both binaries, from a `v*` tag once the regression passes, then rebuilds signet-lang.org |
 
 ## Requirements
@@ -116,7 +123,7 @@ Folder layout before a build:
 
 Modules go in `dist/` beside `starfire.py`, or beside the `starfire` binary. For your own work, keep a project folder holding the binary and its modules; a `dist/` folder beside the binary is used instead, if there is one. A file that isn't a module (a wiring script, a helper tool) can be kept out of the module lists with **EXCLUDE**, under **Files in the modules folder** below the campaign's Modules table; **INCLUDE** takes it back. The buttons keep `.starfireignore` in the modules folder, which can also hold file-name patterns written by hand, one a line, such as `*.sg`.
 
-Each push runs `tests/regress.py` (GitHub Actions) from source on Linux, Windows and macOS, and against the built binary on Linux and Windows, and must stay at 0 failed. It brings its own small modules, so it doesn't depend on the examples in `modules/`. A release is one command, `./release.sh 5.0.N "message"`: it stamps `starfire.py`, runs the regression, commits, pushes and tags. The tag starts `release.yml`, which runs the regression on every platform, publishes the release with the Linux and Windows binaries it tested, and rebuilds signet-lang.org so its Starfire page shows the new version. To run it yourself: `python3 tests/regress.py starfire.py` or `python3 tests/regress.py dist/starfire` (add `-k gain` for just the cases named gain).
+Each push runs `tests/regress.py` (GitHub Actions) from source on Linux, Windows and macOS, and against the built binary on Linux and Windows, and must stay at 0 failed. It brings its own small modules, so it doesn't depend on the examples in `modules/`. A release is one command, `./release.sh 5.N.N "message"`: it stamps `starfire.py`, runs the regression, commits, pushes and tags. The tag starts `release.yml`, which runs the regression on every platform, publishes the release with the Linux and Windows binaries it tested, and rebuilds signet-lang.org so its Starfire page shows the new version. To run it yourself: `python3 tests/regress.py starfire.py` or `python3 tests/regress.py dist/starfire` (add `-k gain` for just the cases named gain).
 
 ## Campaigns
 
@@ -203,7 +210,7 @@ Signals can be numbers, text, vectors, series, complex numbers and quaternions (
 
 **BUILD SYSTEM** in a card's sidebar opens an `SY-xxx` tab (`TC-001` opens `SY-001`). It shows the card's modules, sources and live files, with one line per source of every `connect()`. A box is outlined by its module's last run, and a line turns amber when its source has data. Stepped feedback loops are drawn dashed. A point with no module is drawn as an operator box (amber) when its value or its status feeds another point.
 
-**Subsystems.** Light the dashed subsystem icon on two or more points (beside BRANCH and EXTEND; it stays lit until clicked again), then **BUILD SUBSYSTEM** in the sidebar opens those points of the System in an `SB-` tab (`SB-001:10,20,30`). It needs the card's System built first, and every lit point must link to another lit point through a Signal between them: point 30 fed only through point 20 can't join point 10 without 20. A subsystem is part of its card, not a card of its own, and it has no RUN: it shows the parent System's last runs.
+**Subsystems.** Light the dashed subsystem icon on two or more points (beside BRANCH and EXTEND; it stays lit until clicked again), then **BUILD SUBSYSTEM** in the sidebar opens those points of the System in an `SB-` tab, headed `SB-001 | TC-001 [10, 20, 30]`. It needs the card's System built first, and every lit point must link to another lit point through a Signal between them: point 30 fed only through point 20 can't join point 10 without 20. A subsystem is part of its card, not a card of its own, and it has no RUN: it shows the parent System's last runs.
 
 **Plots.** A `plot()` line in a Signals box draws Signals in the browser, as in Signet:
 
@@ -274,7 +281,7 @@ Starfire reads manifests beside itself, then in the modules folder, then on the 
 
 ## Look and feel
 
-Starfire runs in dark mode by default. Its palette follows military night-vision (NVIS) lighting, to suit darkened test areas and cockpits, and its font is Airbus B612, designed for cockpit displays. The fonts ship with Starfire, so every page, plots included, works with no network. **THEME** in the campaign sidebar cycles every page through four themes, and the choice is remembered:
+Starfire runs in dark mode by default. Its palette follows military night-vision (NVIS) lighting, to suit darkened test areas and cockpits, and its font is Airbus B612, designed for cockpit displays. The fonts ship with Starfire, so every page, plots included, works with no network. **THEME** in the campaign sidebar cycles every page through five themes, and the choice is remembered:
 
 | Theme | Look |
 |---|---|
@@ -282,6 +289,7 @@ Starfire runs in dark mode by default. Its palette follows military night-vision
 | B/W | Black on white, for screenshots and black-and-white reports |
 | Retro | Amber `#FFB300` on `#0B0A0C` |
 | NVIS | NVIS green `#39FF14` on `#0B0A0C` |
+| Tetra | Dark's layout in four colors on `#060B16`: amber `#FFB000`, teal `#02B7AA`, cyan `#20A1D8` and magenta `#FF00FF` |
 
 B/W, Retro and NVIS each draw everything in one color (their `--ink`) on one background (`--paper`), set in `static/starfire.css`. Report previews stay black on white in all three, as printed.
 

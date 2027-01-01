@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <title>Starfire -- plot</title>
 <link rel="stylesheet" href="/static/starfire.css">
-<script>   // the theme last set in the campaign sidebar: dark, mono (B/W), retro or nvis (an older "light" counts as mono)
+<script>   // the theme last set in the campaign sidebar: dark, mono (B/W), retro, nvis or tetra (an older "light" counts as mono)
   const applyTheme = v => {     // retro and nvis are mono with another ink and paper
     const r = document.documentElement.dataset;
     v = v === "light" ? "mono" : v === "garnet" && !("garnet" in r) ? "dark" : v;
     if (["mono", "retro", "nvis", "garnet"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
-    else { delete r.theme; delete r.ink; }
+    else { delete r.theme; if (v === "tetra") r.ink = v; else delete r.ink; }   // Tetra is Dark in four colors
   };
   try { applyTheme(localStorage.getItem("starfire-theme")); } catch (e) {}
   addEventListener("storage", e => { if (e.key === "starfire-theme") { applyTheme(e.newValue); redraw(); } });
@@ -39,7 +39,7 @@ let last = null, stamp = "";
 // Starfire's theme as plot.js names it; a theme= on a plot() line wins
 function starfireTheme() {
   const r = document.documentElement.dataset;
-  return r.theme !== "mono" ? "Dark" : ({retro: "Retro", nvis: "NVIS", garnet: "Garnet"})[r.ink] || "B/W";
+  return r.theme !== "mono" ? (r.ink === "tetra" ? "Tetra" : "Dark") : ({retro: "Retro", nvis: "NVIS", garnet: "Garnet"})[r.ink] || "B/W";
 }
 let saved = null;    // the card's saved file, when its tab isn't open
 async function input() {

@@ -561,8 +561,7 @@
 /* AUTORUN on, filled: magenta in Dark (Ultra), the theme's ink in Retro, NVIS and Garnet, black with white text in B/W */
 .btn.autorun-btn.on, .btn.autorun-btn.on:hover { background: var(--magenta); color: var(--bg); border-color: var(--magenta); }
 [data-theme="mono"] .btn.autorun-btn.on, [data-theme="mono"] .btn.autorun-btn.on:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
-/* A point's subsystem icon: dashed, and lit like AUTORUN while on */
-.btn.sub-btn { border-style: dashed; }
+/* A point's subsystem icon (a dashed square), lit like AUTORUN while on */
 .btn.sub-btn.on, .btn.sub-btn.on:hover { background: var(--magenta); color: var(--bg); border-color: var(--magenta); }
 [data-theme="mono"] .btn.sub-btn.on, [data-theme="mono"] .btn.sub-btn.on:hover { background: var(--ink); color: var(--paper); border-color: var(--ink); }
 .pt-card.pt-plot { border-style: dashed; }
@@ -616,6 +615,23 @@ html:not([data-theme]) ::selection { background: rgba(75,232,106,.30); color: #F
 html:not([data-theme]) ::-webkit-scrollbar { width: 10px; height: 10px; }
 html:not([data-theme]) ::-webkit-scrollbar-thumb { background: var(--stroke-hi); border-radius: 5px; border: 2px solid var(--bg); }
 html:not([data-theme]) ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---- Tetra: Dark in four colors on deep-space blue. Amber leads (wordmark, caution), cyan carries headings and point
+   numbers, teal is focus and OK, magenta (#FF00FF) only selection and AUTORUN. Teal's hue is amber's plus 109.47°. ---- */
+html[data-ink="tetra"]:not([data-theme]) {
+  --bg:#060B16; --panel:#0A1222; --hi:#101A2E; --stroke:#16223A; --stroke-hi:#22314F;
+  --nw:#D6E4F0; --dim:#8096B0; --faint:#5D708A;
+  --gb:#02B7AA; --nvg:#02B7AA; --bl:#20A1D8; --ebl:#FFB000; --magenta:#FF00FF; --pu:#FF00FF;
+  --yl:#FFB000; --amb:#FFB000; --wh:#E4ECF5; --ind:#8FB3D9;
+}
+html[data-ink="tetra"]:not([data-theme]) .editor-doc :is(input, select, textarea):focus { box-shadow: 0 0 0 3px rgba(2,183,170,.30); }
+html[data-ink="tetra"]:not([data-theme]) .editor-doc .pt-head input.seq { background: rgba(32,161,216,.10); border-color: rgba(32,161,216,.38); }
+html[data-ink="tetra"]:not([data-theme]) .editor-doc .pt-card.pt-plot .pt-head input.seq { background: rgba(255,0,255,.08); border-color: rgba(255,0,255,.38); }
+:where(html[data-ink="tetra"]:not([data-theme]) .editor-doc) .btn:hover { background: #142038; color: #EEF4FA; }
+:where(html[data-ink="tetra"]:not([data-theme]) .editor-doc) .btn:focus-visible { box-shadow: 0 0 0 3px rgba(2,183,170,.30); }
+html[data-ink="tetra"]:not([data-theme]) .editor-doc .tab-btn.active { color: #EEF4FA; }
+html[data-ink="tetra"]:not([data-theme]) .editor-doc :is(.report-side, .code-left) { background: #040812; }
+html[data-ink="tetra"]:not([data-theme]) ::selection { background: rgba(255,0,255,.30); color: #FFFFFF; }
 
 /* ---- Mono mode: one ink on one paper (black on white by default), for screenshots and black-and-white reports. No grey, no transparency:
    states that colour carries elsewhere become line styles, weight, inversion or symbols. ---- */

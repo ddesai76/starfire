@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <title>🚀 ✨ STARFIRE</title>
 <link rel="stylesheet" href="/static/starfire.css">
-<script>   // the theme last set in the campaign sidebar: dark, mono (B/W), retro or nvis (an older "light" counts as mono)
+<script>   // the theme last set in the campaign sidebar: dark, mono (B/W), retro, nvis or tetra (an older "light" counts as mono)
   const applyTheme = v => {     // retro and nvis are mono with another ink and paper
     const r = document.documentElement.dataset;
     v = v === "light" ? "mono" : v === "garnet" && !("garnet" in r) ? "dark" : v;
     if (["mono", "retro", "nvis", "garnet"].includes(v)) { r.theme = "mono"; if (v === "mono") delete r.ink; else r.ink = v; }
-    else { delete r.theme; delete r.ink; }
+    else { delete r.theme; if (v === "tetra") r.ink = v; else delete r.ink; }   // Tetra is Dark in four colors
   };
   try { applyTheme(localStorage.getItem("starfire-theme")); } catch (e) {}
   addEventListener("storage", e => { if (e.key === "starfire-theme") applyTheme(e.newValue); });
@@ -592,6 +592,7 @@ function renderTabBar() {
   openTabs.forEach(tab => {
     const btn = document.createElement("button");
     btn.className = "tab-btn" + (activeTab === tab.key ? " active" : "");
+    if (tab.title) btn.title = tab.title;
     btn.innerHTML = `<span>${esc(tab.label || tab.key)}</span><span class="close-x" data-close="${esc(tab.key)}">x</span>`;
     btn.addEventListener("click", (e) => {
       if (e.target.dataset.close) { closeTestTab(e.target.dataset.close); return; }
@@ -610,9 +611,9 @@ function updateAppendButtons() {
 // Themes: the button cycles them here; other tabs follow through the storage event. Report previews are
 // paper, so any one-ink theme shows them in B/W.
 const GARNET = "garnet" in document.documentElement.dataset;   // starfire --garnet
-const THEMES = [["dark", "Dark"], ["mono", "B/W"], ["retro", "Retro"], ["nvis", "NVIS"]].concat(GARNET ? [["garnet", "Garnet"]] : []);
+const THEMES = [["dark", "Dark"], ["mono", "B/W"], ["retro", "Retro"], ["nvis", "NVIS"], ["tetra", "Tetra"]].concat(GARNET ? [["garnet", "Garnet"]] : []);
 const isMono = () => document.documentElement.dataset.theme === "mono";
-const themeNow = () => isMono() ? document.documentElement.dataset.ink || "mono" : "dark";
+const themeNow = () => document.documentElement.dataset.ink || (isMono() ? "mono" : "dark");
 const themed = html => isMono() ? html.replace("<html>", '<html data-theme="mono">') : html;
 function setTheme(v) {
   try { localStorage.setItem("starfire-theme", v); } catch (e) {}
@@ -846,7 +847,8 @@ window.systemTabOpen = testId => openTabs.some(t => t.key === "system-" + testId
 function openSubsystemTab(testId, pts) {
   const key = "subsystem-" + testId.replace(/[^A-Za-z0-9._-]/g, "_") + "-" + pts.join("_");
   if (!openTabs.some(t => t.key === key)) {
-    openTabs.push({key, label: "SB-" + systemIdFor(testId).slice(3) + ":" + pts.join(",")});
+    const label = "SB-" + systemIdFor(testId).slice(3);
+    openTabs.push({key, label, title: `${label} | ${testId} [${pts.join(", ")}]`});
     const panel = document.createElement("div");
     panel.className = "test-panel";
     panel.id = "panel-" + key;

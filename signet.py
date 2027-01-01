@@ -2,8 +2,8 @@
 
 # signet.py:      SIGNET PROGRAMMING LANGUAGE SPECIFICATION
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-18
-# VERSION:        26.b.0.1.9.10
+# UPDATED:        2026-12-31
+# VERSION:        27.1.0.0
 #
 
 """
@@ -47,8 +47,8 @@ import dataclasses
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
-VERSION = "26.b.0.1.9.10"
-UPDATED = "2026-12-18"
+VERSION = "27.1.0.0"
+UPDATED = "2026-12-31"
 API = 2                       # the interface Starfire uses; raised when it changes
 AST = 1                       # the shape of parse_signals() nodes; raised when it changes
 
@@ -66,7 +66,7 @@ _DOCS = "signet-lang.org/documentation"
 _PARAM_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 
 
-_SIG_MAX = 10_000_000         # bytes, one .sig
+_SIG_MAX = 200_000_000        # bytes, one .sig
 _STEM = re.compile(r"[A-Za-z0-9_-]+\Z")
 _OUTNAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
 _KEYWORDS = {"let", "where", "connect", "if", "then", "else", "end", "and", "or", "not",
@@ -77,13 +77,13 @@ _KEYWORDS = {"let", "where", "connect", "if", "then", "else", "end", "and", "or"
              "elseif", "while", "per", "last", "celerity", "sync", "status", "plot", "logo"}    # while and per are reserved for a future version
 _NEWLY_RESERVED = {"celerity", "sync", "status", "plot", "logo"}      # names until 26.b.0.1.9.7 (plot, logo: 26.b.0.1.9.9)
 _PLOT_OPTIONS = {"title": None, "style": ("auto", "3D", "line", "scatter", "xy", "heat", "mesh"), "panel": ("L", "R"),
-                 "theme": ("Dark", "B/W", "Retro", "NVIS"), "label": None, "units": None}
+                 "theme": ("Dark", "B/W", "Retro", "NVIS", "Tetra"), "label": None, "units": None}
 _MAX_NEST = 32                  # deepest vector of vectors that can be written
 _TYPE_WORDS = {"int", "float", "real", "num", "bool", "text", "complex", "vector", "series", "bus", "hex", "stream", "tuple",
                "range", "bits", "fixed", "quaternion", "units", "hypercomplex", "tessar", "matrix", "tensor"}      # fixed and units are reserved for a future version
 _RANK_WORD = {2: "matrix", 3: "tensor", 4: "tessar"}      # a named array, by its number of axes
 _WORD_RANK = {w: r for r, w in _RANK_WORD.items()}
-_RESERVED_PORTS = {"write", "series", "stream", "status"}    # point:status! is a test point's status
+_RESERVED_PORTS = {"write", "series", "stream", "status", "tessar", "matrix", "tensor", "bridge"}   # the helpers' own names; point:status!
 _AFFIX = {"sta": "ex", "lta": "ab", "lle": "ad"}      # Finnish case endings and the Latin prefixes they stand for
 _SIG_TOKEN = re.compile(r"""
    (?P<ws>\s+)
@@ -1222,14 +1222,19 @@ def parse_signals(code: str, inputs=(), known=None) -> list:
                 for e in (nd[3], nd[4], nd[5]):
                     if e is not None:
                         check(e, nd[1])
-                clash = nd[2] in (scope["locals"] if scope["locals"] is not None else names)
+                clash = nd[2] in names or (scope["locals"] is not None and nd[2] in scope["locals"])   # as at run time
                 if clash:
                     errors.append(f"line {nd[1]}: {nd[2]} is already declared")
+                missing = object()
+                shadowed = names.get(nd[2], missing)        # a global of the same name, inside a function
                 names[nd[2]] = "loop"
                 if scope["locals"] is not None:
                     scope["locals"].add(nd[2])
                 walk(nd[6])
-                names.pop(nd[2], None)
+                if shadowed is missing:
+                    names.pop(nd[2], None)
+                else:
+                    names[nd[2]] = shadowed
                 if scope["locals"] is not None:
                     scope["locals"].discard(nd[2])
             elif nd[0] in ("echo", "plot", "logo"):
@@ -1439,21 +1444,91 @@ def _qres(q) -> _SV:
     return _SV({k: None if math.isnan(c) else c for k, c in zip(_QPARTS, q)}, "quaternion")
 
 
+_SCALAR_KINDS = ("float", "complex", "quaternion")
+_KIND_MEMO = []                 # (values, (kind, n)): a series of named arrays is checked once
+
+
+def _grid_shape(g):
+    """What every sample of a series of named arrays must share: axis names, coordinates and units, and the lattice."""
+    return tuple((a["name"].lower(), tuple(a["coords"]), a.get("units", "")) for a in g["axes"]), \
+        json.dumps(g.get("lattice") or {}, sort_keys=True)
+
+
+def _sample_kind(vals):
+    """(kind, n) of a series' or stream's values, or None. A sample is a number (float, complex, quaternion), a
+    vector of one length (vector::float, vector::complex, vector::quaternion) or a named array of one shape
+    (matrix::, tensor::, tessar:: float or complex). Values are kept as a vector of the samples."""
+    if _real_array(vals, 1) is not None:
+        return "float", len(vals)
+    d = _complex_depth(vals)
+    if d in (1, 2):
+        return ("complex" if d == 1 else "vector::complex"), len(vals["re"])
+    d = _quat_depth(vals)
+    if d in (1, 2):
+        return ("quaternion" if d == 1 else "vector::quaternion"), len(vals["w"])
+    if not isinstance(vals, list) or not vals:
+        return None
+    if _real_array(vals, 2) is not None:
+        return "vector::float", len(vals)
+    if not all(isinstance(g, dict) for g in vals):
+        return None
+    for v0, got in _KIND_MEMO:
+        if v0 is vals:
+            return got
+    t, got = _tessar_parts(vals[0]), None
+    if t:
+        shape = _grid_shape(vals[0])
+        if all(_tessar_parts(g) == t and _grid_shape(g) == shape for g in vals[1:]):
+            got = (f"{_RANK_WORD[len(t[0])]}::{t[1]}", len(vals))
+    _KIND_MEMO[:] = _KIND_MEMO[-7:] + [(vals, got)]
+    return got
+
+
+def _cells_per(kind: str, vals) -> int:
+    """How many numbers one sample holds: 1, a vector's length, or a named array's cells."""
+    if kind in _SCALAR_KINDS or not _sample_kind(vals)[1]:
+        return 1
+    if kind.startswith("vector::"):
+        v = vals if isinstance(vals, list) else vals.get("re", vals.get("w"))
+        return max(1, len(v[0]))
+    return max(1, math.prod(len(a["coords"]) for a in vals[0]["axes"]))
+
+
+def _window_for(kind: str, vals) -> int:
+    """A stream's window for this kind of sample: 1,024 samples, or as many as fit in a named array's cell limit."""
+    return max(1, min(STREAM_WINDOW, _TESS_MAX // _cells_per(kind, vals)))
+
+
+def _split_samples(vals) -> list:
+    """A series' or stream's values as one JSON value per sample."""
+    if isinstance(vals, dict):
+        keys = list(vals)
+        return [{k: vals[k][i] for k in keys} for i in range(len(vals[keys[0]]))]
+    return list(vals)
+
+
+def _join_samples(kind: str, samples: list):
+    """The values of a series of this kind, from one JSON value per sample (the reverse of _split_samples)."""
+    keys = ("re", "im") if kind.endswith("complex") else _QPARTS if kind.endswith("quaternion") else None
+    if keys and not kind.startswith(("matrix", "tensor", "tessar")):
+        return {k: [e.get(k) if isinstance(e, dict) else None for e in samples] for k in keys}
+    if kind == "float":
+        return [float(e) if _is_num(e) else None for e in samples]
+    return list(samples)
+
+
 def _series_parts(v):
-    """(domain, kind) of a valid series, kind "float", "complex" or "quaternion", or None."""
+    """(domain, kind) of a valid series, or None: kind "float", "complex", "quaternion", "vector::<float|complex|
+    quaternion>" or "<matrix|tensor|tessar>::<float|complex>", the type of each sample."""
     if not isinstance(v, dict) or not isinstance(v.get("domain"), str) or "values" not in v:
         return None
     dom, vals = v["domain"], v["values"]
     if not _PARAM_NAME.match(dom) or dom.lower() in _TYPE_WORDS:
         return None
-    if _real_array(vals, 1) is not None:
-        kind, n = "float", len(vals)
-    elif _complex_depth(vals) == 1:
-        kind, n = "complex", len(vals["re"])
-    elif _quat_depth(vals) == 1:
-        kind, n = "quaternion", len(vals["w"])
-    else:
+    got = _sample_kind(vals)
+    if not got:
         return None
+    kind, n = got
     has_x, has_step = "x" in v, ("start" in v or "step" in v)
     if has_x == has_step:
         return None
@@ -1466,7 +1541,7 @@ def _series_parts(v):
     return dom.lower(), kind
 
 
-_TESS_MAX = 1_000_000          # cells in one tessar, kept in its .sig; larger ones wait for a .npy sidecar
+_TESS_MAX = 4_000_000          # cells in one tessar, kept in its .sig; larger ones wait for a .npy sidecar
 
 
 def _tessar_parts(v):
@@ -1706,7 +1781,7 @@ def _tessar_fn(name, args, line, ctx=None) -> _SV:
     how far the occupied cells reach on an axis, to their edges ([null, null] if none); support(t), that for each axis;
     signature(t), the occupied cells' values, cropped to their bounding box; regions(t), the IDs of its regions;
     region(t, id), the same array holding only that region's cells."""
-    if name in ("peak", "support") and not args[0].file and (_series_parts(args[0].value) or isinstance(args[0].value, list)
+    if name in ("peak", "support") and not args[0].file and ((_series_parts(args[0].value) or ("", ""))[1] in ("float", "complex") or isinstance(args[0].value, list)
                                                               and all(e is None or _is_num(e) or isinstance(e, complex) for e in args[0].value)):
         return _line_peak(name, args, line, ctx)
     if name == "peak" and len(args) == 1:
@@ -1716,7 +1791,7 @@ def _tessar_fn(name, args, line, ctx=None) -> _SV:
         word = ("two", "three", "four")[r - 2]
         for sv in args:
             p = None if sv.file else _series_parts(sv.value)
-            if not p or p[1] == "quaternion":
+            if not p or p[1] not in ("float", "complex"):
                 raise SignalError(line, f"{name} takes {word} float or complex series, got {_show_type(sv)}")
             vals = sv.value["values"]
             rows.append([None if a is None or b is None else complex(a, b) for a, b in zip(vals["re"], vals["im"])]
@@ -1873,6 +1948,24 @@ def infer_type(v) -> str:
     return ""
 
 
+def _kind_ok(want: list, kind: str) -> bool:
+    """A series' or stream's sample kind against the type words a port gives for it: float, num, vector::complex,
+    tessar (any element), tessar::float ..."""
+    if not want:
+        return True
+    have = kind.split("::")
+    if len(have) == 1:
+        return len(want) == 1 and (want[0] == "hypercomplex" or want[0] == "num" and kind != "quaternion"
+                                   or (want[0] if want[0] != "real" else "float") == kind)
+    return want[0] == have[0] and (len(want) == 1 or _kind_ok(want[1:], have[1]))
+
+
+def _kind_words_ok(rest: list, domain: str, kind: str) -> bool:
+    """series:: or stream:: words after the first: the domain (any word that isn't a type word) and the sample kind."""
+    dom = [r for r in rest if r.lower() not in _TYPE_WORDS]
+    return all(r.lower() == domain for r in dom) and _kind_ok([r for r in rest if r.lower() in _TYPE_WORDS], kind)
+
+
 def type_ok(words, sv: _SV) -> bool:
     """Whether a value matches a type, given as its :: words."""
     if not words:
@@ -1898,8 +1991,7 @@ def type_ok(words, sv: _SV) -> bool:
         if _stream_paths(v) is None:
             return False
         have = sv.type.split("::")[1:]          # empty while the stream has no header yet
-        return not have or all(r == "num" or (r if r != "real" else "float") == have[1] if r in ("float", "real", "complex", "num")
-                               else r.lower() == have[0] for r in rest)
+        return not have or _kind_words_ok(rest, have[0], "::".join(have[1:]))
     if w == "hex":
         return isinstance(v, Hex)
     if w == "int":
@@ -1931,17 +2023,7 @@ def type_ok(words, sv: _SV) -> bool:
         return isinstance(v, list) and all(type_ok(rest, _SV(e)) for e in v)
     if w == "series":
         s = _series_parts(v)
-        if not s:
-            return False
-        for r in rest:
-            if r in ("float", "real", "complex", "num", "quaternion", "hypercomplex"):
-                if r == "hypercomplex" or r == "num" and s[1] != "quaternion":
-                    continue
-                if (r if r != "real" else "float") != s[1]:
-                    return False
-            elif r.lower() != s[0]:
-                return False
-        return True
+        return bool(s) and _kind_words_ok(rest, s[0], s[1])
     if w in _WORD_RANK:                # matrix, tensor, tessar: a named array of 2, 3 or 4 axes
         t = _tessar_parts(v)
         return bool(t) and len(t[0]) == _WORD_RANK[w] and \
@@ -1973,7 +2055,7 @@ def read_sig(path: str):
     """A stamped .sig as a dict, or raises ValueError saying why not."""
     try:
         if os.path.getsize(path) > _SIG_MAX:
-            raise ValueError("is over 10 MB")
+            raise ValueError("is over 200 MB")
         with open(path, encoding="utf-8") as f:
             obj = json.load(f)
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -2286,7 +2368,7 @@ def _maths_more(name, x, args, line) -> _SV:
         if name in ("floor", "ceil", "round"):
             if type(x) is int:
                 return _SV(x, "int")
-            r = math.floor(x) if name == "floor" else math.ceil(x) if name == "ceil" else math.copysign(math.floor(abs(x) + 0.5), x)
+            r = math.floor(x) if name == "floor" else math.ceil(x) if name == "ceil" else math.copysign(math.floor(abs(x)) + (abs(x) - math.floor(abs(x)) >= 0.5), x)
             return _SV(int(r), "int")
         if name == "atan2":
             return _fres(math.atan2(x, y))
@@ -2319,7 +2401,7 @@ def _maths_more(name, x, args, line) -> _SV:
 def _power(x, p) -> _SV:
     if type(x) is int and type(p) is int and p >= 0:
         r = x ** p if p < 4096 else float(x) ** p
-        return _SV(r, "int") if type(r) is float or abs(r) <= 2 ** 63 - 1 else _fres(float(r))
+        return _SV(r, "int") if type(r) is int and abs(r) <= 2 ** 63 - 1 else _fres(float(r))
     if isinstance(x, complex) or isinstance(p, complex) or (x < 0 and p != int(p)):
         if x == 0:
             if complex(p).real > 0:
@@ -2400,7 +2482,7 @@ def _range_arg(name: str, sv: _SV, line: int):
     return sv.value["lo"], sv.value["hi"]
 
 
-_RANK = {"hex": 0, "int": 1, "float": 2, "real": 2, "complex": 3, "num": 4}
+_RANK = {"hex": 0, "int": 1, "float": 2, "real": 2, "complex": 3, "num": 4, "quaternion": 5, "hypercomplex": 6}
 
 
 def _type_of(sv: _SV) -> str:
@@ -2416,10 +2498,10 @@ def _fits_in(a: str, b: str) -> bool:
         return _RANK[pa[0]] <= _RANK[pb[0]]
     if pa[0] == pb[0] == "bits" and len(pa) == len(pb) == 2:
         return int(pa[1]) <= int(pb[1])
-    if pa[0] == pb[0] and pa[0] in ("vector", "range", "stream"):
+    if pa[0] == pb[0] and pa[0] in ("vector", "range", "stream", "matrix", "tensor", "tessar"):
         return len(pb) == 1 or len(pa) > 1 and _fits_in("::".join(pa[1:]), "::".join(pb[1:]))
-    if pa[0] == pb[0] == "series" and len(pa) == len(pb) == 3:
-        return pa[1] == pb[1] and _fits_in(pa[2], pb[2])
+    if pa[0] == pb[0] == "series" and len(pa) >= 3 and len(pb) >= 3:
+        return pa[1] == pb[1] and _fits_in("::".join(pa[2:]), "::".join(pb[2:]))
     return False
 
 
@@ -2431,8 +2513,8 @@ def _befits(a: _SV, b: _SV) -> bool:
     pb = tb.split("::")
     if pb[0] in ("vector", "range"):
         return len(pb) == 1 or _fits_in(ta, "::".join(pb[1:]))
-    if pb[0] == "series" and len(pb) == 3:
-        return _fits_in(ta, pb[2])
+    if pb[0] == "series" and len(pb) >= 3:
+        return _fits_in(ta, "::".join(pb[2:]))
     return False
 
 
@@ -2535,6 +2617,8 @@ def _vec_values(name: str, sv: _SV, line: int, complex_ok=True):
     """(values, complex?) of a vector or a series' values; NaN is None."""
     v = sv.value
     if isinstance(v, dict) and _series_parts(v):
+        if _series_parts(v)[1] not in _SCALAR_KINDS:
+            raise SignalError(line, f"{name} needs a series of numbers, got {_show_type(sv)}: take one sample, s[i]")
         vals = v["values"]
     elif isinstance(v, list) or (isinstance(v, dict) and sv.type.endswith(("complex", "quaternion")) and isinstance(v.get("re", v.get("w")), list)):
         vals = v
@@ -2964,12 +3048,16 @@ def _signal_warp(path: str, index: dict, depth: int = 0) -> float:
         k = e.get("warp", 1.0)
         if k is None:
             raise ValueError(f"its input {port} went through warp() with an axis function of its own")
+        each = set()
         for ref, h in (e.get("sources") or {}).items():
             if "$" in ref or not h or str(h).startswith("sha256:"):
                 continue                 # a parameter or file has no warp
             where = os.path.join(os.path.dirname(path), index.get(h, ref))
             if os.path.isfile(where):
-                k *= _signal_warp(where, index, depth + 1)
+                each.add(round(_signal_warp(where, index, depth + 1), 12))
+        if len(each) > 1:
+            raise ValueError(f"its input {port} combines Signals stretched by different amounts (" + ", ".join(f"x{w:g}" for w in sorted(each)) + ")")
+        k *= each.pop() if each else 1.0
         if k != 1.0:
             seen.add(round(k, 12))
     if len(seen) > 1:
@@ -3282,12 +3370,10 @@ def _stream_type(paths, line=None) -> str:
 
 
 def _stream_rows(obj):
-    """[(t, value)] of a stream's window; a complex value is {"re", "im"}."""
+    """[(t, value)] of a stream's window, each value one sample's JSON: a complex one is {"re", "im"}."""
     v = obj["value"]
     x, vals = v.get("x") or [], v.get("values") or []
-    if isinstance(vals, dict):
-        vals = [{"re": r, "im": i} for r, i in zip(vals.get("re") or [], vals.get("im") or [])]
-    return [(t, y) for t, y in zip(x, vals) if _is_num(t)]
+    return [(t, y) for t, y in zip(x, _split_samples(vals)) if _is_num(t)]
 
 
 def _stream_arg(fn: str, arg, line: int, ctx):
@@ -3306,10 +3392,13 @@ def _sample(mode: str, arg, line: int, ctx) -> _SV:
     if not rows:
         raise _Pending(line, f"{arg[1] if arg[0] in ('name', 'ref') else 'the stream'} has no samples yet")
     t, v = rows[-1]
-    if kind.endswith("::complex"):
+    k = kind.split("::", 2)[2]
+    if k == "complex":
         vv = _SV(v if isinstance(v, dict) else {"re": None, "im": None}, "complex")
-    else:
+    elif k == "float":
         vv = _SV(float(v) if _is_num(v) else None, "float")
+    else:
+        vv = _SV(v, k)
     src = f"line {line}: {mode}sample"
     if mode == "$":
         return _SV(vv.value, vv.type, src)
@@ -3323,25 +3412,25 @@ def _freeze(arg, line: int, ctx) -> _SV:
     kind, rows = _stream_arg("freeze", arg, line, ctx)
     if kind == "stream":
         raise _Pending(line, f"{arg[1] if arg[0] in ('name', 'ref') else 'the stream'} has no samples yet")
-    _, domain, k = kind.split("::")
+    _, domain, k = kind.split("::", 2)
     x = [r[0] for r in rows]
-    if k == "complex":
-        vals = {"re": [r[1].get("re") if isinstance(r[1], dict) else None for r in rows],
-                "im": [r[1].get("im") if isinstance(r[1], dict) else None for r in rows]}
-    else:
-        vals = [float(r[1]) if _is_num(r[1]) else None for r in rows]
+    vals = _join_samples(k, [r[1] for r in rows])
+    if not _series_parts({"domain": domain, "x": x, "values": vals}):
+        raise SignalError(line, f"freeze: the merged streams' samples differ in shape")
     return _SV({"domain": domain, "x": x, "values": vals}, f"series::{domain}::{k}", f"line {line}: freeze")
 
 
 def _melt(s: _SV, line: int, ctx) -> _SV:
-    """melt(series): the series written at once as an ended, stamped stream (its last STREAM_WINDOW samples)."""
+    """melt(series): the series written at once as an ended, stamped stream (its last window of samples: 1,024, or
+    fewer for big samples)."""
     parts = _series_parts(s.value) if not s.file else None
-    if not parts or parts[1] == "quaternion":
-        raise SignalError(line, f"melt needs a real or complex series, got {_show_type(s)}")
+    if not parts:
+        raise SignalError(line, f"melt needs a series, got {_show_type(s)}")
     v, n = s.value, len(_series_x(s.value))
-    keep = slice(max(0, n - STREAM_WINDOW), n)
+    w = _window_for(parts[1], v["values"])
+    keep = slice(max(0, n - w), n)
     vals = {k: list(c[keep]) for k, c in v["values"].items()} if isinstance(v["values"], dict) else list(v["values"][keep])
-    obj = {"value": {"domain": parts[0], "x": _series_x(v)[keep], "values": vals, "window": STREAM_WINDOW, "count": n, "ended": True},
+    obj = {"value": {"domain": parts[0], "x": _series_x(v)[keep], "values": vals, "window": w, "count": n, "ended": True},
            "type": f"stream::{parts[0]}::{parts[1]}", "origin": f"line {line}: melt"}
     obj = _denan(obj)
     obj["hash"] = _sig_hash(obj)
@@ -3822,14 +3911,13 @@ def _index(e, line: int, ctx) -> _SV:
         return _SV(vals[lo:hi + 1], base.type or infer_type(vals), src)
     i = _position(spec, n, label, line, ctx)
     src = f"{base.source or label}[{i}]"
+    kind = _series_parts(v)[1] if isinstance(v, dict) and "domain" in v else None
     if isinstance(vals, dict):
-        t = ("quaternion" if "w" in vals else "complex") if base.type.startswith("series") else base.type[len("vector::"):]
+        t = kind or base.type[len("vector::"):]
         return _SV({k: c[i] for k, c in vals.items()}, t, src)
     el = vals[i]
     t = base.type[len("vector::"):] if base.type.startswith("vector::") else infer_type(el)
-    if isinstance(v, dict):
-        t = "float"
-    return _SV(el, t, src)
+    return _SV(el, kind or t, src)
 
 
 def _index_array(base: _SV, spec, label: str, line: int, ctx) -> _SV:
@@ -3922,7 +4010,10 @@ def _merge2(a: _SV, b: _SV, line: int) -> _SV:
             vals = {k: c + vb["values"][k] for k, c in va["values"].items()}
         else:
             vals = list(va["values"]) + list(vb["values"])
-        return _SV({"domain": va["domain"], "x": _series_x(va) + _series_x(vb), "values": vals}, ta, "route merge")
+        out = {"domain": va["domain"], "x": _series_x(va) + _series_x(vb), "values": vals}
+        if not _series_parts(out):
+            raise SignalError(line, f"can't merge {ta}s whose samples differ in shape")
+        return _SV(out, ta, "route merge")
     ea, eb = _elements(a, line), _elements(b, line)
     if ea is None or eb is None or ea[0] != eb[0] or not ea[0]:
         raise bad
@@ -4048,6 +4139,11 @@ def _show_value(sv: _SV) -> str:
         g = len(sv.value.get("regions", []))
         return f"{_RANK_WORD[len(t[0])]}::{t[1]} " + "x".join(str(len(a["coords"])) for a in sv.value["axes"]) + \
             f" ({', '.join(t[0])})" + (f", {g} region{'s' * (g != 1)}" if g else "")
+    p = None if sv.file else _series_parts(sv.value)
+    if p and p[1].split("::")[0] in _WORD_RANK and sv.value["values"]:       # a series of named arrays: each one's shape
+        one = re.sub(r", \d+ regions?$", "", _show_value(_SV(sv.value["values"][0], p[1])).split(" ", 1)[1])
+        n = len(sv.value["values"])
+        return f"series::{p[0]}::{p[1]}, {n} sample{'s' * (n != 1)} of {one}"
     text = json.dumps(sv.value, ensure_ascii=False)
     return text if len(text) <= 200 else text[:200] + " ..."
 
@@ -4077,6 +4173,9 @@ def _plot_spec(nd, ctx) -> dict:
     for a in nd[2]:
         sv = _eval(a, line, ctx)
         v = {"label": _plot_label(a), "type": sv.type or infer_type(sv.value)}
+        w = v["type"].split("::")
+        if w[0] in ("series", "stream") and len(w) > 3:
+            raise SignalError(line, f"plot draws a series of numbers; for a {v['type']} plot one sample, such as plot(s[last])")
         if sv.path and sv.path.endswith(".sig") and not sv.file:
             v["path"] = os.path.abspath(sv.path)
         else:
@@ -4777,8 +4876,7 @@ def run_module_code(code: str, inputs: dict, head: str, echo=print) -> list:
         v = e["value"]
         if e.get("type") == "hex" and type(v) is int:
             v = Hex(v)
-        elif v is None and e.get("type") == "float":
-            v = math.nan
+        v = _bits_from(str(e.get("type") or ""), v)          # as source_value reads a .sig; a float NaN stays None
         ex.ctx["vars"][port] = (_SV(v, e.get("type") or infer_type(v), e.get("source", "")), [])
     done = {}
 
@@ -4912,7 +5010,7 @@ def stamp(prefix: str, module: str, written, origin: str, inputs=None, module_fi
     for n in mine:
         try:
             if os.path.getsize(n) > _SIG_MAX:
-                raise ValueError("is over 10 MB")
+                raise ValueError("is over 200 MB")
             with open(n, encoding="utf-8") as f:
                 obj = json.load(f)       # Python's json reads a bare NaN
             if not isinstance(obj, dict) or "value" not in obj:
@@ -5064,6 +5162,23 @@ def _flat_item(v, as_float=False) -> str:
     return repr(float(v)) if as_float or isinstance(v, float) else str(int(v))
 
 
+def _grid_toks(v: dict, kind: str) -> list:
+    """A matrix, tensor or tessar as flat tokens: per axis name, n, coords; the cells (a complex one's as re im); the
+    regions (count, then id, n, indices); each axis' units; the lattice and its parity."""
+    toks = []
+    for a in v["axes"]:
+        toks += [_flat_tok(a["name"].lower()), str(len(a["coords"]))] + [_flat_item(c, True) for c in a["coords"]]
+    cells = _tess_cells(v)[1]
+    toks += [_flat_item(c, True) for c in cells] if kind == "float" else \
+        [_flat_item(None if c is None else x, True) for c in cells for x in ((c.real, c.imag) if c is not None else (0, 0))]
+    regions = v.get("regions", [])
+    toks.append(str(len(regions)))
+    for g in regions:
+        toks += [_flat_tok(g["id"]), str(len(g["cells"]))] + [str(x) for c in g["cells"] for x in c]
+    m = v.get("lattice") or {"type": f"Z{len(v['axes'])}"}
+    return toks + [_flat_tok(a.get("units", "")) for a in v["axes"]] + [m["type"], str(m.get("parity", 0))]
+
+
 def _flat_shape(t: str, v):
     """(shape, tokens) for one input in the plain-text form the C++, Rust, Ada and Fortran helpers read."""
     w = t.split("::")
@@ -5101,31 +5216,37 @@ def _flat_shape(t: str, v):
             return "xs", [w[1], str(len(x))] + [_flat_item(e, True) for e in x] + [_flat_item(e, True) for e in vals]
         return "xc", [w[1], str(len(x))] + [_flat_item(e, True) for e in x] + \
             [_flat_item(e, True) for p in zip(vals["re"], vals["im"]) for e in p]
+    p = series_parts(v) if w[0] == "series" and isinstance(v, dict) else None
+    if p and p[1] not in _SCALAR_KINDS:            # a series of vectors (xv, xvc, xvq) or of named arrays (xts, xtc ...)
+        x, vals, k = _series_x(v), v["values"], p[1].split("::")
+        head = [p[0], str(len(x))]
+        if k[0] == "vector":
+            rows = _split_samples(vals)
+            m = len(rows[0] if isinstance(rows[0], list) else next(iter(rows[0].values()))) if rows else 0
+            parts = ("re", "im") if k[1] == "complex" else _QPARTS if k[1] == "quaternion" else None
+            flat = [e for r in rows for e in (r if not parts else (r[q][i] for i in range(m) for q in parts))]
+            return {"float": "xv", "complex": "xvc", "quaternion": "xvq"}[k[1]], \
+                head + [str(m)] + [_flat_item(e, True) for e in x] + [_flat_item(e, True) for e in flat]
+        toks = head + [_flat_item(e, True) for e in x]
+        for g in vals:
+            toks += _grid_toks(g, k[1])
+        tag = "" if k[0] == "tessar" else str(_WORD_RANK[k[0]])
+        return ("xts" if k[1] == "float" else "xtc") + tag, toks
     t = _tessar_parts(v) if w[0] in _WORD_RANK else None
     kind = t[1] if t and len(t[0]) == _WORD_RANK[w[0]] else ""
     if kind and (w[1:] in ([], ["num"], ["hypercomplex"]) or w[1:] in (["float"], ["real"]) and kind == "float"
                  or w[1:] == ["complex"] and kind == "complex"):
-        toks = []
-        for a in v["axes"]:
-            toks += [_flat_tok(a["name"].lower()), str(len(a["coords"]))] + [_flat_item(c, True) for c in a["coords"]]
-        cells = _tess_cells(v)[1]
-        toks += [_flat_item(c, True) for c in cells] if kind == "float" else \
-            [_flat_item(None if c is None else x, True) for c in cells for x in ((c.real, c.imag) if c is not None else (0, 0))]
-        regions = v.get("regions", [])
-        toks.append(str(len(regions)))
-        for g in regions:
-            toks += [_flat_tok(g["id"]), str(len(g["cells"]))] + [str(x) for c in g["cells"] for x in c]
-        m = v.get("lattice") or {"type": f"Z{len(t[0])}"}
-        toks += [_flat_tok(a.get("units", "")) for a in v["axes"]] + [m["type"], str(m.get("parity", 0))]
         tag = "" if len(t[0]) == 4 else str(len(t[0]))       # ts, tc: a tessar; ts2, tc3: a matrix, a tensor
-        return ("ts" if kind == "float" else "tc") + tag, toks
+        return ("ts" if kind == "float" else "tc") + tag, _grid_toks(v, kind)
     return "json", [_flat_tok(json.dumps(v, ensure_ascii=False, separators=(",", ":")))]
 
 
 def flat_inputs(inputs: dict) -> str:
     """The run's inputs as plain text, one line per input: name, type, shape, data (tab separated).
     Shapes: s scalar, c complex, q quaternion (w x y z), v vector, vc complex vector, vq quaternion vector,
-    xs real series, xc complex series, xq quaternion series (domain, n, x..., values...), st stream (the .sig
+    xs real series, xc complex series, xq quaternion series (domain, n, x..., values...), xv, xvc, xvq series of
+    vectors (domain, n, m, x..., then n vectors of m values), xts, xtc series of tessars (xts2, xtc3 ... of matrices
+    and tensors: domain, n, x..., then each as a ts or tc, units and lattice included), st stream (the .sig
     files it is read from), ts real tessar (per axis: name, n, coords...; the cells, axis 0 outermost; then the
     regions: their count, and per region id, n, i j k l...; then each axis' units and the lattice, Z4 or D4, and
     its parity), tc complex tessar (the same, each cell re im), json (anything else: the JSON text).
@@ -5140,6 +5261,8 @@ def flat_inputs(inputs: dict) -> str:
         elif t.startswith("range::"):
             t = "vector::int" if t == "range::int" else "vector::float"
         lines.append("\t".join((name, t or "json", shape, " ".join(toks))))
+        if t == "bus" and isinstance(v, dict):    # each field too, as <port>.<field>, for signet::Bus
+            lines += flat_inputs({f"{name}.{k}": e for k, e in v.items() if isinstance(e, dict)}).splitlines()
     return "\n".join(lines) + "\n" if lines else ""
 
 
@@ -5282,6 +5405,13 @@ class Series:
                 raise ValueError("series x and values differ in length")
         elif step == 0 or start is None or step is None:
             raise ValueError("a series needs start and a non-zero step")
+        if values and any(isinstance(v, (_Grid, list)) for v in values):    # vectors or named arrays: one shape
+            one = lambda v: (type(v), tuple(v.names), v.shape) if isinstance(v, _Grid) else (list, len(v)) if isinstance(v, list) else (type(v),)
+            if len({one(v) for v in values}) != 1:
+                raise ValueError("a series' samples must all be vectors of one length, or named arrays of one shape")
+            n = len(values) * (math.prod(values[0].shape) if isinstance(values[0], _Grid) else len(values[0]))
+            if n > 4_000_000:
+                raise ValueError(f"a series holds at most 4,000,000 numbers, got {n:,}")
         self.domain, self.values, self.start, self.step = domain.lower(), values, start, step
         self.x = x if x is not None else [start + i * step for i in range(len(values))]
         self._explicit = x is not None
@@ -5343,8 +5473,8 @@ class _Grid:
             raise ValueError(f"bad lattice {lattice!r}: {{'type': 'D4', 'parity': 0 or 1}} or {{'type': 'Z4'}}")
         d4 = lat is not None and lat["type"] == "D4"
         cells = (math.prod(want) + 1) // 2 if d4 else math.prod(want)    # a D4 tessar counts its lattice cells
-        if cells > 1_000_000:
-            raise ValueError(f"a {word} holds at most 1,000,000 cells{' on its D4 lattice' if d4 else ''}, got {cells:,}")
+        if cells > 4_000_000:
+            raise ValueError(f"a {word} holds at most 4,000,000 cells{' on its D4 lattice' if d4 else ''}, got {cells:,}")
         if d4:
             occ = self._js["re"] if isinstance(self._js, dict) else self._js
             bad = next(([i, j, k, m] for i, p in enumerate(occ) for j, q in enumerate(p) for k, r in enumerate(q)
@@ -5410,8 +5540,7 @@ class Stream:
             x, vals = v.get("x") or [], v.get("values") or []
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             return [], 0, False
-        vals = _cplx(vals["re"], vals["im"]) if isinstance(vals, dict) else _nan(vals)
-        return list(zip(x, vals)), v.get("count", len(x)), bool(v.get("ended"))
+        return list(zip(x, _samples_in(vals))), v.get("count", len(x)), bool(v.get("ended"))
 
     def samples(self):
         return sorted((r for p in self.paths for r in self._read(p)[0]), key=lambda r: r[0])
@@ -5444,30 +5573,66 @@ class Stream:
         return f"Stream({', '.join(self.paths)})"
 
 
+def _sample_out(value):
+    # One stream sample as (kind, JSON): a number, a vector of numbers, or a Matrix, Tensor or Tessar
+    if getattr(value, "ndim", None) == 0:          # a numpy scalar
+        value = value.item()
+    if isinstance(value, _Grid):
+        js = value._json()
+        return f"{_RANK_WORD[value.RANK]}::{'complex' if isinstance(value._js, dict) else 'float'}", js
+    if isinstance(value, Quaternion):
+        return "quaternion", _out(value)
+    if isinstance(value, complex):
+        return "complex", _out(value)
+    if value is None or isinstance(value, (int, float)) and not isinstance(value, bool):
+        return "float", _fin(None if value is None else float(value))
+    js = _out(value)
+    if isinstance(js, list) and all(e is None or _is_num(e) for e in js):
+        return "vector::float", [None if e is None else float(e) for e in js]
+    if _cdepth(js) == 1 or _qdepth(js) == 1:
+        return "vector::" + ("complex" if "re" in js else "quaternion"), js
+    raise TypeError(f"a stream sample is a number, a vector of numbers, or a Matrix, Tensor or Tessar, got {type(value).__name__}")
+
+
 class _StreamOut:
     """An output stream: write(t, value) adds a sample, which readers see at once. Its .sig keeps the last
-    `window` samples, rewritten whole at each write."""
+    `window` samples, rewritten whole at each write: 1,024 unless given, or as many as fit in 4,000,000 numbers
+    when each sample is a big vector or a Matrix, Tensor or Tessar."""
 
     def __init__(self, path, domain, window):
         self.path, self.domain, self.window = path, domain, window
-        self.kind, self.count = None, 0
-        self._x, self._v = collections.deque(maxlen=window), collections.deque(maxlen=window)
+        self.kind, self.count, self._shape = None, 0, None
+        self._x, self._v = collections.deque(), collections.deque()
 
     def write(self, t, value):
         if isinstance(t, bool) or not isinstance(t, (int, float)) or not math.isfinite(t):
             raise ValueError(f"a stream's t must be a finite number, got {t!r}")
-        kind = "complex" if isinstance(value, complex) else "float"
+        kind, js = _sample_out(value)
+        if kind == "float" and self.kind == "complex":
+            kind, js = "complex", {"re": js, "im": 0.0 if js is not None else None}
+        shape = [(a["name"], len(a["coords"])) for a in js["axes"]] if isinstance(js, dict) and "axes" in js else \
+            len(js) if isinstance(js, list) else len(next(iter(js.values()))) if kind.startswith("vector") else None
         if self.kind is None:
-            self.kind = kind
-        elif kind == "complex" and self.kind == "float":
-            raise TypeError(f"stream {self.path}: expected float, got complex")
+            self.kind, self._shape = kind, shape
+            cells = math.prod(n for _, n in shape) if isinstance(shape, list) else shape or 1
+            most = max(1, 4_000_000 // cells)
+            if self.window is None:
+                self.window = min(1024, most)
+            elif self.window > most:
+                raise ValueError(f"stream {self.path}: {self.window} samples of {cells:,} numbers each is over 4,000,000; "
+                                 f"the window can be at most {most}")
+        elif kind != self.kind or shape != self._shape:
+            raise TypeError(f"stream {self.path}: expected {self.kind} samples of one shape, got {kind}")
         self._x.append(t)
-        self._v.append(complex(value) if self.kind == "complex" else None if value is None else float(value))
+        self._v.append(js)
+        while len(self._x) > self.window:
+            self._x.popleft()
+            self._v.popleft()
         self.count += 1
-        if self.kind == "complex":
-            vals = {"re": [_fin(z.real) for z in self._v], "im": [_fin(z.imag) for z in self._v]}
+        if self.kind.split("::")[0] in ("matrix", "tensor", "tessar") or self.kind in ("float", "vector::float"):
+            vals = list(self._v)
         else:
-            vals = [_fin(e) for e in self._v]
+            vals = {k: [e[k] for e in self._v] for k in self._v[0]}
         sig = {"value": {"domain": self.domain, "x": list(self._x), "values": vals, "window": self.window,
                          "count": self.count, "ended": False}, "type": f"stream::{self.domain}::{self.kind}"}
         with open(self.path + ".tmp", "w", encoding="utf-8") as f:
@@ -5596,12 +5761,60 @@ def _quats(v):
     return Quaternion(*(float("nan") if v[k] is None else float(v[k]) for k in _QPARTS))
 
 
+def _kind(vals):
+    # The type of each sample of a series' or stream's values: float, complex, quaternion, vector::<float|complex|
+    # quaternion> (one length) or <matrix|tensor|tessar>::<float|complex> (one shape); None if they are none of these
+    if _real(vals, 1) is not None:
+        return "float"
+    d, q = _cdepth(vals), _qdepth(vals)
+    if d in (1, 2) or q in (1, 2):
+        return ("vector::" if 2 in (d, q) else "") + ("complex" if d else "quaternion")
+    if not isinstance(vals, list) or not vals:
+        return None
+    if _real(vals, 2) is not None:
+        return "vector::float"
+    t = _tessar(vals[0])
+    shape = lambda g: [(a.get("name"), len(a.get("coords", [])), a.get("units", "")) for a in g["axes"]]
+    if t and all(_tessar(g) == t and shape(g) == shape(vals[0]) for g in vals[1:]):
+        return f"{_RANK_WORD[t[0]]}::{t[1]}"
+    return None
+
+
 def _series(v):
     if not isinstance(v, dict) or not isinstance(v.get("domain"), str) or "values" not in v:
         return None
-    kind = "float" if _real(v["values"], 1) is not None else "complex" if _cdepth(v["values"]) == 1 else \
-        "quaternion" if _qdepth(v["values"]) == 1 else None
+    kind = _kind(v["values"])
     return (v["domain"].lower(), kind) if kind else None
+
+
+def _kind_ok(want, kind):
+    # A sample kind against the words a type gives for it: num, vector::complex, tessar (any element), ...
+    if not want:
+        return True
+    have = kind.split("::")
+    if len(have) == 1:
+        return len(want) == 1 and (want[0] == "hypercomplex" or want[0] == "num" and kind != "quaternion"
+                                   or (want[0] if want[0] != "real" else "float") == kind)
+    return want[0] == have[0] and (len(want) == 1 or _kind_ok(want[1:], have[1]))
+
+
+def _grid_in(word, v):
+    vals = v["values"]
+    return {"matrix": Matrix, "tensor": Tensor, "tessar": Tessar}[word](_cplx(vals["re"], vals["im"]) if isinstance(vals, dict) else _nan(vals),
+                                                                         v["axes"], {t["id"]: t["cells"] for t in v.get("regions", [])}, v.get("lattice"))
+
+
+def _samples_in(vals):
+    # A series' or stream's values as Python samples: floats, complexes, Quaternions, lists of them, or Matrix,
+    # Tensor and Tessar objects
+    kind = _kind(vals) or "float"
+    if kind.endswith("quaternion"):
+        return _quats(vals)
+    if isinstance(vals, dict):
+        return _cplx(vals["re"], vals["im"])
+    if kind.split("::")[0] in ("matrix", "tensor", "tessar"):
+        return [_grid_in(kind.split("::")[0], g) for g in vals]
+    return _nan(vals)
 
 
 def _tessar(v):
@@ -5677,8 +5890,8 @@ def _ok(words, v):
         return isinstance(v, list) and all(_ok(rest, e) for e in v)
     if w == "series":
         s = _series(v)
-        return bool(s) and all(r == "hypercomplex" or r == "num" and s[1] != "quaternion" or ((r if r != "real" else "float") == s[1])
-                               if r in ("float", "real", "complex", "num", "quaternion", "hypercomplex") else r.lower() == s[0] for r in rest)
+        kw = _WORDS | {"real"}
+        return bool(s) and all(r.lower() == s[0] for r in rest if r.lower() not in kw) and _kind_ok([r for r in rest if r.lower() in kw], s[1])
     if w == "bus":                     # a dict of {"value", "type"} Signals, perhaps none
         return isinstance(v, dict) and all(isinstance(e, dict) and "value" in e for e in v.values())
     if w in ("matrix", "tensor", "tessar"):
@@ -5715,16 +5928,13 @@ def _in(entry):
     if words[:1] == ["range"] and isinstance(v, dict):
         return (v["lo"], v["hi"])
     if words[:1] == ["series"] and isinstance(v, dict):
-        vals = v["values"]
-        vals = _quats(vals) if _qdepth(vals) is not None else _cplx(vals["re"], vals["im"]) if isinstance(vals, dict) else _nan(vals)
+        vals = _samples_in(v["values"])
         if "x" in v:
             return Series(vals, v["domain"], x=v["x"])
         s = Series(vals, v["domain"], start=v["start"], step=v["step"])
         return s
     if words[:1] and words[0] in ("matrix", "tensor", "tessar") and isinstance(v, dict):
-        vals = v["values"]
-        return {"matrix": Matrix, "tensor": Tensor, "tessar": Tessar}[words[0]](_cplx(vals["re"], vals["im"]) if isinstance(vals, dict) else _nan(vals), v["axes"],
-                      {t["id"]: t["cells"] for t in v.get("regions", [])}, v.get("lattice"))
+        return _grid_in(words[0], v)
     if _qdepth(v) is not None:
         return _quats(v)
     if ("complex" in words or "hypercomplex" in words) and isinstance(v, dict):
@@ -5768,7 +5978,7 @@ class _Signals:
 
     def write(self, port, value, type=None):
         """Write output `port` as <prefix>-<module>.<port>.sig, checked against `type` if given."""
-        if not _PORT.match(port) or port in ("write", "series", "stream", "tessar", "matrix", "tensor", "bridge", "status"):
+        if not _PORT.match(port) or port in ("write", "series", "stream", "status", "tessar", "matrix", "tensor", "bridge"):
             raise ValueError(f"{port!r} can't be a port name")
         js = _out(value)
         if not type and isinstance(js, dict) and isinstance(js.get("values"), list) and js["values"] \
@@ -5834,14 +6044,16 @@ class _Signals:
             f.write("\t".join(("bridge", "tessar::float", "ts", " ".join(toks))) + "\n")
         os.replace(path + ".tmp", path)
 
-    def stream(self, port, domain="time", window=1024):
+    def stream(self, port, domain="time", window=None):
         """An output stream, <prefix>-<module>.<port>.sig: out = signals.stream("volts"); out.write(t, v).
-        It keeps the last `window` samples; Signet stamps it when the module ends."""
-        if not _PORT.match(port) or port in ("write", "series", "stream", "tessar", "matrix", "tensor", "bridge", "status"):
+        A sample is a number (float, complex, Quaternion), a vector of them, or a Matrix, Tensor or Tessar, the same
+        kind and shape each time. It keeps the last `window` samples (1,024, or fewer for big samples); Signet
+        stamps it when the module ends."""
+        if not _PORT.match(port) or port in ("write", "series", "stream", "status", "tessar", "matrix", "tensor", "bridge"):
             raise ValueError(f"{port!r} can't be a port name")
         if not isinstance(domain, str) or not _PORT.match(domain) or domain.lower() in _WORDS:
             raise ValueError(f"bad stream domain {domain!r}")
-        if isinstance(window, bool) or not isinstance(window, int) or window < 1:
+        if window is not None and (isinstance(window, bool) or not isinstance(window, int) or window < 1):
             raise ValueError(f"a stream's window must be a whole number above 0, got {window!r}")
         prefix = _env("PREFIX")
         return _StreamOut(f"{prefix}-{_env('MODULE')}.{port}.sig" if prefix else f"{_env('MODULE')}.{port}.sig",
@@ -5926,7 +6138,7 @@ function grid(values::AbstractArray{<:Number,N}, spec; regions=(), lattice=nothi
                      (lat["type"] == "Z4" || get(lat, "parity", -1) in (0, 1))) || error("bad lattice $lattice")
     d4 = get(lat, "type", "") == "D4"
     cells = d4 ? (length(values) + 1) ÷ 2 : length(values)          # a D4 tessar counts its lattice cells
-    cells <= 1_000_000 || error("a $word holds at most 1,000,000 cells$(d4 ? " on its D4 lattice" : ""), got $cells")
+    cells <= 4_000_000 || error("a $word holds at most 4,000,000 cells$(d4 ? " on its D4 lattice" : ""), got $cells")
     if d4
         for I in CartesianIndices(values)
             c = values[I]
@@ -6011,21 +6223,30 @@ qjson(v) = Dict(k => jsonable(isquat(v) ? getfield(v, f) : [getfield(e, f) for e
 cplx(re, im) = re isa AbstractVector ? [cplx(a, b) for (a, b) in zip(re, im)] :
                complex(re === nothing ? NaN : Float64(re), im === nothing ? NaN : Float64(im))
 
+# A matrix, tensor or tessar from its JSON
+function gridin(v)
+    vals, N = v["values"], length(v["axes"])
+    tr = Pair{String,Vector{NTuple{N,Int}}}[String(t["id"]) => [NTuple{N,Int}(Int.(c) .+ 1) for c in t["cells"]] for t in get(v, "regions", [])]
+    grid(vals isa AbstractDict ? complex.(gridarray(vals["re"], N), gridarray(vals["im"], N)) : gridarray(vals, N), v["axes"]; regions=tr,
+         lattice=get(v, "lattice", nothing))
+end
+
+# A series' or stream's values, one Julia value per sample: numbers, complexes, quaternions, vectors of them, or grids
+samplesin(vals) = qdepth(vals) >= 0 ? quats(vals) :
+                  vals isa AbstractDict ? cplx(vals["re"], vals["im"]) :
+                  !isempty(vals) && all(e -> e isa AbstractDict && haskey(e, "axes"), vals) ? Any[gridin(e) for e in vals] : nan(vals)
+
 # One input as a Julia value, from its plain value and type string.
 function invalue(v, t::AbstractString)
     words = filter(!isempty, split(t, "::"))
     if !isempty(words) && words[1] == "bus" && v isa Dict
         return Dict(k => invalue(f["value"], string(get(f, "type", ""))) for (k, f) in v)
     elseif !isempty(words) && words[1] == "series" && v isa Dict
-        vals = qdepth(v["values"]) >= 0 ? quats(v["values"]) :
-               v["values"] isa Dict ? cplx(v["values"]["re"], v["values"]["im"]) : nan(v["values"])
+        vals = samplesin(v["values"])
         haskey(v, "x") && return series(vals; domain=v["domain"], x=v["x"])
         return series(vals; domain=v["domain"], start=v["start"], step=v["step"])
     elseif !isempty(words) && words[1] in ("matrix", "tensor", "tessar") && v isa Dict
-        vals, N = v["values"], length(v["axes"])
-        tr = Pair{String,Vector{NTuple{N,Int}}}[String(t["id"]) => [NTuple{N,Int}(Int.(c) .+ 1) for c in t["cells"]] for t in get(v, "regions", [])]
-        return grid(vals isa Dict ? complex.(gridarray(vals["re"], N), gridarray(vals["im"], N)) : gridarray(vals, N), v["axes"]; regions=tr,
-                    lattice=get(v, "lattice", nothing))
+        return gridin(v)
     elseif !isempty(words) && words[1] == "range" && v isa Dict
         return (v["lo"], v["hi"])
     elseif !isempty(words) && words[1] == "stream" && v isa Dict
@@ -6055,8 +6276,7 @@ function readstream(path)
         return (Float64[], Any[], 0, false)
     end
     x = Float64.(get(v, "x", Float64[]))
-    vals = get(v, "values", Any[])
-    vs = vals isa AbstractDict ? cplx(vals["re"], vals["im"]) : nan(vals)
+    vs = samplesin(get(v, "values", Any[]))
     (x, vs, Int(get(v, "count", length(x))), get(v, "ended", false) === true)
 end
 
@@ -6110,8 +6330,19 @@ end
 Base.setproperty!(s::Signals, port::Symbol, v) = write(s, String(port), v)
 
 # A Julia value as JSON: NaN -> null, complex -> {"re", "im"}.
+# A series' values: complex or quaternion vectors by part, as Signet keeps them; anything else as it is
+function seriesjson(vals)
+    isempty(vals) && return Any[]
+    if all(e -> e isa AbstractVector && !isempty(e) && all(isquat, e), vals)
+        return Dict(k => Any[jsonable([getfield(q, f) for q in e]) for e in vals] for (k, f) in zip(QPARTS, (:s, :v1, :v2, :v3)))
+    elseif all(e -> e isa AbstractVector{<:Complex}, vals)
+        return Dict("re" => Any[jsonable(real.(e)) for e in vals], "im" => Any[jsonable(imag.(e)) for e in vals])
+    end
+    jsonable(vals)
+end
+
 jsonable(v::Series) = begin
-    d = Dict{String,Any}("domain" => v.domain, "values" => jsonable(v.values))
+    d = Dict{String,Any}("domain" => v.domain, "values" => seriesjson(v.values))
     if v.start === nothing
         d["x"] = v.x
     else
@@ -6136,7 +6367,24 @@ jsonable(v::AbstractDict) = Dict(string(k) => jsonable(e) for (k, e) in v)
 jsonable(v) = isquat(v) ? qjson(v) : v
 
 isnum(v) = (v isa Real && !(v isa Bool)) || v === nothing
-seriestype(v) = v["values"] isa AbstractDict ? (haskey(v["values"], "w") ? "quaternion" : "complex") : "float"
+# The type of each sample of a series' or stream's values
+function sampletype(vals)
+    if vals isa AbstractDict
+        k = haskey(vals, "w") ? "quaternion" : "complex"
+        return depth_of(vals[k == "quaternion" ? "w" : "re"]) >= 2 ? "vector::" * k : k
+    end
+    (isempty(vals) || !(vals[1] isa AbstractVector || vals[1] isa AbstractDict)) && return "float"
+    vals[1] isa AbstractVector && return "vector::float"
+    get(GRIDWORD, length(vals[1]["axes"]), "tessar") * "::" * (vals[1]["values"] isa AbstractDict ? "complex" : "float")
+end
+seriestype(v) = sampletype(v["values"])
+# A sample type against the words a type gives for it: num, vector::complex, tessar (any element) ...
+function kindok(want, kind)
+    isempty(want) && return true
+    have = split(kind, "::")
+    length(have) == 1 && return length(want) == 1 && (want[1] == "hypercomplex" || want[1] == "num" && kind != "quaternion" || want[1] == kind)
+    want[1] == have[1] && (length(want) == 1 || kindok(want[2:end], String(have[2])))
+end
 cdepth(v) = v isa AbstractDict && haskey(v, "re") && haskey(v, "im") ?
             (v["re"] isa AbstractVector ? (isempty(v["re"]) ? 1 : 1 + depth_of(v["re"][1])) : 0) : -1
 depth_of(a) = a isa AbstractVector ? (isempty(a) ? 1 : 1 + depth_of(a[1])) : 0
@@ -6183,7 +6431,8 @@ function ok(words, v)
     if w == "series"
         v isa AbstractDict && haskey(v, "domain") || return false
         kind = seriestype(v)
-        return all(r -> r in ("float", "complex", "quaternion") ? r == kind : r == "hypercomplex" || lowercase(r) == v["domain"], rest)
+        tw = ("int", "float", "num", "bool", "complex", "quaternion", "hypercomplex", "vector", "matrix", "tensor", "tessar")
+        return all(r -> lowercase(r) == v["domain"], filter(r -> !(r in tw), rest)) && kindok(filter(r -> r in tw, rest), kind)
     end
     if w in ("matrix", "tensor", "tessar")
         v isa AbstractDict && haskey(v, "axes") && get(GRIDWORD, length(v["axes"]), "") == w || return false
@@ -6195,7 +6444,7 @@ end
 
 # Write output `port` as <prefix>-<module>.<port>.sig, checked against `type` if given.
 function Base.write(::Signals, port::AbstractString, v, type::AbstractString="")
-    (occursin(PORT, port) && !(port in ("write", "series", "matrix", "tensor", "tessar", "status"))) || error("$port can't be a port name")
+    (occursin(PORT, port) && !(port in ("write", "series", "stream", "status", "tessar", "matrix", "tensor", "bridge"))) || error("$port can't be a port name")
     js = jsonable(v)
     if !isempty(type)
         words = filter(!isempty, split(type, "::"))
@@ -6225,39 +6474,65 @@ function emit(port, js, type)
     nothing
 end
 
-# An output stream: s = stream("volts"); write(s, t, v). Its .sig keeps the last `window` samples, rewritten
-# whole at each write.
+# An output stream: s = stream("volts"); write(s, t, v). A sample is a number (real, complex, quaternion), a vector
+# of them, or a matrix, tensor or tessar, the same kind and shape each time. Its .sig keeps the last `window` samples
+# (1024, or as many as fit in 4,000,000 numbers when each sample is big), rewritten whole at each write.
 mutable struct Stream
     port::String
     domain::String
-    window::Int
+    window::Int                 # 0 until the first sample when not given
     count::Int
     kind::String
+    shape::Any
     x::Vector{Float64}
-    values::Vector{ComplexF64}
+    values::Vector{Any}         # each sample's JSON
 end
 
-function stream(port::AbstractString; domain::AbstractString="time", window::Integer=1024)
-    (occursin(PORT, port) && !(port in ("write", "series", "stream", "matrix", "tensor", "tessar", "status"))) || error("$port can't be a port name")
+function stream(port::AbstractString; domain::AbstractString="time", window::Union{Integer,Nothing}=nothing)
+    (occursin(PORT, port) && !(port in ("write", "series", "stream", "status", "tessar", "matrix", "tensor", "bridge"))) || error("$port can't be a port name")
     occursin(PORT, domain) || error("bad stream domain $domain")
-    window > 0 || error("a stream's window must be above 0")
-    Stream(port, lowercase(domain), window, 0, "", Float64[], ComplexF64[])
+    window === nothing || window > 0 || error("a stream's window must be above 0")
+    Stream(port, lowercase(domain), window === nothing ? 0 : Int(window), 0, "", nothing, Float64[], Any[])
 end
 
-function Base.write(s::Stream, t::Real, v::Number)
+# (kind, JSON, shape, numbers) of one stream sample
+function streamsample(v)
+    v isa Grid && return (GRIDWORD[ndims(v.values)] * "::" * (eltype(v.values) <: Complex ? "complex" : "float"), jsonable(v),
+                          [(a["name"], length(a["coords"])) for a in v.axes], length(v.values))
+    isquat(v) && return ("quaternion", qjson(v), nothing, 1)
+    v isa Complex && return ("complex", jsonable(v), nothing, 1)
+    (v isa Real && !(v isa Bool)) && return ("float", jsonable(Float64(v)), nothing, 1)
+    if v isa AbstractVector && !isempty(v)
+        all(isquat, v) && return ("vector::quaternion", qjson(v), length(v), length(v))
+        all(e -> e isa Complex, v) && return ("vector::complex", jsonable(ComplexF64.(v)), length(v), length(v))
+        all(e -> e isa Real && !(e isa Bool), v) && return ("vector::float", jsonable(Float64.(v)), length(v), length(v))
+    end
+    error("a stream sample is a number, a vector of numbers, or a matrix, tensor or tessar, got $(typeof(v))")
+end
+
+function Base.write(s::Stream, t::Real, v)
     isfinite(t) || error("a stream's t must be a finite number")
-    isquat(v) && error("stream $(s.port): a stream holds float or complex values")
-    kind = v isa Complex ? "complex" : "float"
-    isempty(s.kind) && (s.kind = kind)
-    kind == "complex" && s.kind == "float" && error("stream $(s.port): expected float, got complex")
+    kind, js, shape, n = streamsample(v)
+    if kind == "float" && s.kind == "complex"
+        kind, js = "complex", jsonable(ComplexF64(v))
+    end
+    if isempty(s.kind)
+        most = max(1, 4_000_000 ÷ n)
+        s.window == 0 && (s.window = min(1024, most))
+        s.window <= most || error("stream $(s.port): the window can be at most $most samples this big")
+        s.kind, s.shape = kind, shape
+    elseif kind != s.kind || shape != s.shape
+        error("stream $(s.port): expected $(s.kind), got $kind")
+    end
     push!(s.x, Float64(t))
-    push!(s.values, ComplexF64(v))
+    push!(s.values, js)
     if length(s.x) > s.window
         popfirst!(s.x)
         popfirst!(s.values)
     end
     s.count += 1
-    vals = s.kind == "complex" ? jsonable(s.values) : jsonable(real.(s.values))
+    parts = s.kind in ("complex", "vector::complex") ? ("re", "im") : s.kind in ("quaternion", "vector::quaternion") ? QPARTS : ()
+    vals = isempty(parts) ? s.values : Dict(k => Any[e[k] for e in s.values] for k in parts)
     emit(s.port, Dict{String,Any}("domain" => s.domain, "x" => s.x, "values" => vals, "window" => s.window,
                                   "count" => s.count, "ended" => false), "stream::$(s.domain)::$(s.kind)")
 end
@@ -6266,8 +6541,8 @@ end # module
 '''
 _CPP_HELPER = r'''// signet.hpp:  SIGNALS FOR C++ MODULES (C++23, standard library only)
 // AUTHOR:      DANIEL DESAI
-// UPDATED:     2026-11-17
-// VERSION:     0.7.0
+// UPDATED:     2026-12-23
+// VERSION:     0.8.1
 //
 // Built into signet.py: Signet and Starfire put this on the include path, so
 // a module just says #include <signet.hpp>. Inputs: signet::in<double>("voltage").
@@ -6290,11 +6565,13 @@ _CPP_HELPER = r'''// signet.hpp:  SIGNALS FOR C++ MODULES (C++23, standard libra
 #include <deque>
 #include <exception>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -6363,12 +6640,13 @@ template <size_t N> struct Grid {
     template <size_t... K> auto view_(std::index_sequence<K...>) const { return std::mdspan(cells.data(), coords[K].size()...); }
 #endif
     std::vector<std::string> regions() const { std::vector<std::string> r; for (const auto& g : regs) r.push_back(g.first); return r; }
+    bool filled(size_t c) const { return !std::isnan(cells[c]) || (!imag.empty() && !std::isnan(imag[c])); }
     // [lo, hi]: how far the occupied cells reach on an axis, to their edges; NaN, NaN if none is occupied
     std::array<double, 2> support(const std::string& a) const {
         const size_t k = axis(a), st = stride(k), n = coords[k].size();
         size_t lo = n, hi = 0;
         for (size_t c = 0; c < cells.size(); c++)
-            if (!std::isnan(cells[c])) { size_t j = c / st % n; lo = std::min(lo, j); hi = std::max(hi, j); }
+            if (filled(c)) { size_t j = c / st % n; lo = std::min(lo, j); hi = std::max(hi, j); }
         if (lo == n) return {NAN, NAN};
         const auto& x = coords[k];
         auto edge = [&](size_t j, int s) {      // midway to the neighbour; past the ends, as far
@@ -6384,7 +6662,7 @@ template <size_t N> struct Grid {
         const size_t k = axis(a), st = stride(k), n = coords[k].size();
         std::vector<double> best(n, -1);
         for (size_t c = 0; c < cells.size(); c++)
-            if (!std::isnan(cells[c])) best[c / st % n] = std::max(best[c / st % n], std::fabs(cells[c]));
+            if (filled(c)) best[c / st % n] = std::max(best[c / st % n], imag.empty() ? std::fabs(cells[c]) : std::hypot(cells[c], imag[c]));
         size_t j = std::max_element(best.begin(), best.end()) - best.begin();
         return best[j] < 0 ? NAN : coords[k][j];
     }
@@ -6408,6 +6686,14 @@ template <size_t N> struct Grid {
 using Matrix = Grid<2>;
 using Tensor = Grid<3>;
 using Tessar = Grid<4>;
+
+// Series of vectors (each the same length) and of named arrays (each the same shape)
+using VectorSeries = SeriesOf<std::vector<double>>;
+using ComplexVectorSeries = SeriesOf<std::vector<Complex>>;
+using QuaternionVectorSeries = SeriesOf<std::vector<Quaternion>>;
+using MatrixSeries = SeriesOf<Matrix>;
+using TensorSeries = SeriesOf<Tensor>;
+using TessarSeries = SeriesOf<Tessar>;
 
 // This run's celerity (SIGNET_CELERITY), or 0 when nothing sets one.
 inline double celerity() {
@@ -6580,43 +6866,103 @@ template <> struct Reader<Series> {
         return s;
     }
 };
+// One matrix, tensor or tessar from the tokens at i: per axis name, n, coords; the cells; the regions; then, if
+// tokens are left (always within a series), each axis' units and the lattice
+template <size_t N> Grid<N> grid(const std::vector<std::string>& tok, size_t& i, bool cx) {
+    Grid<N> t;
+    size_t cells = 1;
+    for (size_t k = 0; k < N; k++) {
+        t.names.push_back(unescape(tok.at(i++)));
+        size_t m = std::strtoul(tok.at(i++).c_str(), nullptr, 10);
+        std::vector<double> x;
+        for (size_t j = 0; j < m; j++) x.push_back(num(tok.at(i++)));
+        t.coords.push_back(x);
+        cells *= m;
+    }
+    for (size_t c = 0; c < cells; c++) {
+        t.cells.push_back(num(tok.at(i++)));
+        if (cx) t.imag.push_back(num(tok.at(i++)));
+    }
+    size_t g = std::strtoul(tok.at(i++).c_str(), nullptr, 10);
+    for (size_t q = 0; q < g; q++) {
+        std::string id = unescape(tok.at(i++));
+        size_t m = std::strtoul(tok.at(i++).c_str(), nullptr, 10);
+        std::vector<std::array<size_t, N>> cs;
+        for (size_t j = 0; j < m; j++) {
+            std::array<size_t, N> c{};
+            for (size_t k = 0; k < N; k++) c[k] = std::strtoul(tok.at(i++).c_str(), nullptr, 10);
+            cs.push_back(c);
+        }
+        t.regs.emplace_back(id, cs);
+    }
+    if (i + N + 2 <= tok.size()) {         // each axis' units, then the lattice and its parity
+        for (size_t k = 0; k < N; k++) t.units[k] = unescape(tok[i++]);
+        t.lattice.type = tok[i++];
+        t.lattice.parity = std::atoi(tok[i++].c_str());
+    }
+    return t;
+}
+inline std::string tag(size_t n) { return n == 4 ? "" : std::to_string(n); }     // ts, tc: a tessar; ts2, tc3: a matrix, a tensor
+// A bus: its fields, read as any input is. bus.in<double>("fea.peak")
+struct Bus {
+    std::string name;
+    std::vector<std::string> fields() const {
+        std::vector<std::string> f;
+        for (const auto& [k, r] : inputs()) if (k.size() > name.size() + 1 && k.compare(0, name.size() + 1, name + ".") == 0) f.push_back(k.substr(name.size() + 1));
+        return f;
+    }
+    bool has(const std::string& field) const { return inputs().count(name + "." + field) > 0; }
+    template <class T> T in(const std::string& field) const {
+        if (!has(field)) throw std::runtime_error("bus " + name + " has no field " + field);
+        return Reader<T>::read(name + "." + field, get(name + "." + field));
+    }
+};
+template <> struct Reader<Bus> {
+    static Bus read(const std::string& n, const Record& r) {
+        if (r.type != "bus") wrong(n, r, "a bus");
+        return Bus{n};
+    }
+};
+
 template <size_t N> struct Reader<Grid<N>> {
     static Grid<N> read(const std::string& n, const Record& r) {
-        const std::string tag = N == 4 ? "" : std::to_string(N);      // ts, tc: a tessar; ts2, tc3: a matrix, a tensor
-        if (r.shape != "ts" + tag && r.shape != "tc" + tag) wrong(n, r, N == 2 ? "a matrix" : N == 3 ? "a tensor" : "a tessar");
-        const bool cx = r.shape == "tc" + tag;
-        Grid<N> t;
-        size_t i = 0, cells = 1;
-        for (size_t k = 0; k < N; k++) {
-            t.names.push_back(unescape(r.tok.at(i++)));
-            size_t m = std::strtoul(r.tok.at(i++).c_str(), nullptr, 10);
-            std::vector<double> x;
-            for (size_t j = 0; j < m; j++) x.push_back(num(r.tok.at(i++)));
-            t.coords.push_back(x);
-            cells *= m;
-        }
-        for (size_t c = 0; c < cells; c++) {
-            t.cells.push_back(num(r.tok.at(i++)));
-            if (cx) t.imag.push_back(num(r.tok.at(i++)));
-        }
-        size_t g = std::strtoul(r.tok.at(i++).c_str(), nullptr, 10);
-        for (size_t q = 0; q < g; q++) {
-            std::string id = unescape(r.tok.at(i++));
-            size_t m = std::strtoul(r.tok.at(i++).c_str(), nullptr, 10);
-            std::vector<std::array<size_t, N>> cs;
-            for (size_t j = 0; j < m; j++) {
-                std::array<size_t, N> c{};
-                for (size_t k = 0; k < N; k++) c[k] = std::strtoul(r.tok.at(i++).c_str(), nullptr, 10);
-                cs.push_back(c);
+        if (r.shape != "ts" + tag(N) && r.shape != "tc" + tag(N)) wrong(n, r, N == 2 ? "a matrix" : N == 3 ? "a tensor" : "a tessar");
+        size_t i = 0;
+        return grid<N>(r.tok, i, r.shape == "tc" + tag(N));
+    }
+};
+// A series of vectors: xv, xvc, xvq (domain, n, m, x..., then n vectors of m values); of named arrays: xts, xtc
+// (+ 2 or 3 for a matrix or tensor: domain, n, x..., then each one as a tessar input is written, units and lattice too)
+template <class E> struct Reader<SeriesOf<std::vector<E>>, std::enable_if_t<std::is_same_v<E, double> || std::is_same_v<E, Complex> ||
+                                                                             std::is_same_v<E, Quaternion>>> {
+    static SeriesOf<std::vector<E>> read(const std::string& n, const Record& r) {
+        constexpr size_t w = std::is_same_v<E, double> ? 1 : std::is_same_v<E, Complex> ? 2 : 4;
+        need(n, r, w == 1 ? "xv" : w == 2 ? "xvc" : "xvq",
+             w == 1 ? "a series of real vectors" : w == 2 ? "a series of complex vectors" : "a series of quaternion vectors");
+        size_t k = std::strtoul(r.tok.at(1).c_str(), nullptr, 10), m = std::strtoul(r.tok.at(2).c_str(), nullptr, 10), i = 3 + k;
+        SeriesOf<std::vector<E>> s{r.tok[0], {}, {}};
+        for (size_t j = 0; j < k; j++) s.x.push_back(num(r.tok.at(3 + j)));
+        for (size_t j = 0; j < k; j++) {
+            std::vector<E> v;
+            for (size_t q = 0; q < m; q++, i += w) {
+                if constexpr (w == 1) v.push_back(num(r.tok.at(i)));
+                else if constexpr (w == 2) v.emplace_back(num(r.tok.at(i)), num(r.tok.at(i + 1)));
+                else v.push_back({num(r.tok.at(i)), num(r.tok.at(i + 1)), num(r.tok.at(i + 2)), num(r.tok.at(i + 3))});
             }
-            t.regs.emplace_back(id, cs);
+            s.values.push_back(v);
         }
-        if (i + N + 2 <= r.tok.size()) {         // each axis' units, then the lattice and its parity
-            for (size_t k = 0; k < N; k++) t.units[k] = unescape(r.tok[i++]);
-            t.lattice.type = r.tok[i++];
-            t.lattice.parity = std::atoi(r.tok[i++].c_str());
-        }
-        return t;
+        return s;
+    }
+};
+template <size_t N> struct Reader<SeriesOf<Grid<N>>> {
+    static SeriesOf<Grid<N>> read(const std::string& n, const Record& r) {
+        if (r.shape != "xts" + tag(N) && r.shape != "xtc" + tag(N))
+            wrong(n, r, N == 2 ? "a series of matrices" : N == 3 ? "a series of tensors" : "a series of tessars");
+        size_t k = std::strtoul(r.tok.at(1).c_str(), nullptr, 10), i = 2 + k;
+        SeriesOf<Grid<N>> s{r.tok[0], {}, {}};
+        for (size_t j = 0; j < k; j++) s.x.push_back(num(r.tok.at(2 + j)));
+        for (size_t j = 0; j < k; j++) s.values.push_back(grid<N>(r.tok, i, r.shape[2] == 'c'));
+        return s;
     }
 };
 template <> struct Reader<ComplexSeries> {
@@ -6732,10 +7078,13 @@ inline const bool terminate_installed = [] {
 
 inline bool has(const std::string& name) { return detail::inputs().count(name) > 0; }
 using detail::bridge;
+using detail::Bus;
 
 // An input by name: in<double>("v"), in<long long>("n"), in<bool>, in<std::string>, in<std::complex<double>>,
 // in<signet::Quaternion>, in<std::vector<double>> (or int, std::string, complex, Quaternion), in<signet::Series>,
-// in<signet::ComplexSeries>, in<signet::QuaternionSeries>, in<signet::Matrix>, in<signet::Tensor>, in<signet::Tessar>
+// in<signet::ComplexSeries>, in<signet::QuaternionSeries>, in<signet::Matrix>, in<signet::Tensor>, in<signet::Tessar>,
+// in<signet::VectorSeries> (ComplexVectorSeries, QuaternionVectorSeries), in<signet::TessarSeries> (MatrixSeries, TensorSeries),
+// in<signet::Bus>
 template <class T> T in(const std::string& name) { return detail::Reader<T>::read(name, detail::get(name)); }
 
 // Outputs. The type is optional ("float", "vector::float", ...); a float type turns whole numbers into floats.
@@ -6751,8 +7100,9 @@ inline void out(const std::string& name, Quaternion v, const std::string& type =
 inline void out(const std::string& name, const std::vector<Quaternion>& v, const std::string& type = "vector::quaternion") {
     detail::emit(name, detail::jquats(v), type);
 }
-// A matrix, tensor or tessar: NaN cells are written as null; a D4 tessar's occupied cells must have its parity
-template <size_t N> void out(const std::string& name, const Grid<N>& t) {
+namespace detail {
+// A matrix, tensor or tessar as JSON, checked: NaN cells are null; a D4 tessar's occupied cells must have its parity
+template <size_t N> std::string jgrid(const Grid<N>& t, const std::string& name) {
     const auto e = t.extents();
     size_t n = 1;
     for (size_t k = 0; k < N; k++) n *= e[k];
@@ -6760,8 +7110,8 @@ template <size_t N> void out(const std::string& name, const Grid<N>& t) {
     const std::string w = Grid<N>::word();
     if (t.names.size() != N || t.coords.size() != N || t.cells.size() != n || (t.is_complex() && t.imag.size() != n))
         throw std::invalid_argument("output " + name + ": a " + w + "'s cells must be shaped like its axes");
-    if ((d4 ? (n + 1) / 2 : n) > 1000000)
-        throw std::invalid_argument("output " + name + ": a " + w + " holds at most 1,000,000 cells" + (d4 ? " on its D4 lattice" : ""));
+    if ((d4 ? (n + 1) / 2 : n) > 4000000)
+        throw std::invalid_argument("output " + name + ": a " + w + " holds at most 4,000,000 cells" + (d4 ? " on its D4 lattice" : ""));
     for (size_t c = 0; d4 && c < n; c++) {
         size_t sum = 0, q = c;
         std::string at;
@@ -6802,7 +7152,60 @@ template <size_t N> void out(const std::string& name, const Grid<N>& t) {
         js += "]";
     }
     if (d4) js += ",\"lattice\":{\"type\":\"D4\",\"parity\":" + std::to_string(t.lattice.parity) + "}";
-    detail::emit(name, js + "}", w + (t.is_complex() ? "::complex" : "::float"));
+    return js + "}";
+}
+template <size_t N> std::string kind(const Grid<N>& t) { return Grid<N>::word() + (t.is_complex() ? "::complex" : "::float"); }
+inline std::string kind(double) { return "float"; }
+inline std::string kind(Complex) { return "complex"; }
+inline std::string kind(Quaternion) { return "quaternion"; }
+inline std::string kind(const std::vector<double>&) { return "vector::float"; }
+inline std::string kind(const std::vector<Complex>&) { return "vector::complex"; }
+inline std::string kind(const std::vector<Quaternion>&) { return "vector::quaternion"; }
+inline size_t numbers_in(double) { return 1; }
+inline size_t numbers_in(Complex) { return 1; }
+inline size_t numbers_in(Quaternion) { return 1; }
+template <class E> size_t numbers_in(const std::vector<E>& v) { return std::max<size_t>(1, v.size()); }
+template <size_t N> size_t numbers_in(const Grid<N>& t) { return std::max<size_t>(1, t.cells.size()); }
+// A series' or stream's values, one sample per element: numbers as a list; complex and quaternion samples, and
+// vectors of them, by part ({"re": [...], "im": [...]}); vectors as a list of lists; named arrays as a list of them
+template <class C> std::string jvalues(const C& v, const std::string& name) {
+    using V = typename C::value_type;
+    if constexpr (std::is_same_v<V, double>) return jlist(map(v, jnum));
+    else if constexpr (std::is_same_v<V, Complex>) return jcomplexes(std::vector<Complex>(v.begin(), v.end()));
+    else if constexpr (std::is_same_v<V, Quaternion>) return jquats(std::vector<Quaternion>(v.begin(), v.end()));
+    else if constexpr (std::is_same_v<V, std::vector<double>>) return jlist(map(v, [](const V& e) { return jlist(map(e, jnum)); }));
+    else if constexpr (std::is_same_v<V, std::vector<Complex>>) {
+        auto part = [&](double (*f)(const Complex&)) { return jlist(map(v, [&](const V& e) { return jlist(map(e, [&](Complex z) { return jnum(f(z)); })); })); };
+        return "{\"re\":" + part([](const Complex& z) { return z.real(); }) + ",\"im\":" + part([](const Complex& z) { return z.imag(); }) + "}";
+    } else if constexpr (std::is_same_v<V, std::vector<Quaternion>>) {
+        auto part = [&](double Quaternion::*m) { return jlist(map(v, [&](const V& e) { return jlist(map(e, [&](const Quaternion& q) { return jnum(q.*m); })); })); };
+        return "{\"w\":" + part(&Quaternion::w) + ",\"x\":" + part(&Quaternion::x) + ",\"y\":" + part(&Quaternion::y) + ",\"z\":" + part(&Quaternion::z) + "}";
+    } else return jlist(map(v, [&](const V& e) { return jgrid(e, name); }));
+}
+// Samples must share a shape: one vector length, or one named array's axes
+template <class V> bool same_shape(const V&, const V&) { return true; }
+template <class E> bool same_shape(const std::vector<E>& a, const std::vector<E>& b) { return a.size() == b.size(); }
+template <size_t N> bool same_shape(const Grid<N>& a, const Grid<N>& b) {
+    return a.names == b.names && a.coords == b.coords && a.is_complex() == b.is_complex();
+}
+}  // namespace detail
+
+// A matrix, tensor or tessar: NaN cells are written as null; a D4 tessar's occupied cells must have its parity
+template <size_t N> void out(const std::string& name, const Grid<N>& t) { detail::emit(name, detail::jgrid(t, name), detail::kind(t)); }
+// A series of vectors or of named arrays: out("frames", s) writes series::<domain>::tessar::float, and so on
+template <class V, class = std::enable_if_t<!std::is_arithmetic_v<V> && !std::is_same_v<V, Complex> && !std::is_same_v<V, Quaternion>>>
+void out(const std::string& name, const SeriesOf<V>& s, const std::string& type = "") {
+    if (s.x.size() != s.values.size()) throw std::invalid_argument("output " + name + ": a series' x and values differ in length");
+    size_t total = 0;
+    for (const auto& v : s.values) {
+        if (!detail::same_shape(v, s.values.front())) throw std::invalid_argument("output " + name + ": a series' samples must share one shape");
+        total += detail::numbers_in(v);
+    }
+    if (total > 4000000) throw std::invalid_argument("output " + name + ": a series holds at most 4,000,000 numbers, got " + std::to_string(total));
+    const std::string k = s.values.empty() ? "float" : detail::kind(s.values.front());
+    detail::emit(name, "{\"domain\":" + detail::jstr(s.domain) + ",\"x\":" + detail::jlist(detail::map(s.x, detail::jnum)) +
+                           ",\"values\":" + detail::jvalues(s.values, name) + "}",
+                 type.empty() ? "series::" + s.domain + "::" + k : type);
 }
 inline void out(const std::string& name, const QuaternionSeries& s, const std::string& type = "") {
     detail::emit(name, "{\"domain\":" + detail::jstr(s.domain) + ",\"x\":" + detail::jlist(detail::map(s.x, detail::jnum)) +
@@ -6834,27 +7237,33 @@ inline void out(const std::string& name, const ComplexSeries& s, const std::stri
                  type.empty() ? "series::" + s.domain + "::complex" : type);
 }
 
-// An output stream: signet::Stream volts("volts"); volts.write(t, v). Its .sig keeps the last `window` samples
-// (1024 unless given), rewritten whole at each write. signet::ComplexStream takes complex values.
+// An output stream: signet::Stream volts("volts"); volts.write(t, v). Its .sig keeps the last `window` samples,
+// rewritten whole at each write: 1024 unless given, or as many as fit in 4,000,000 numbers when each sample is a big
+// vector or a named array. signet::ComplexStream takes complex values, QuaternionStream quaternions, VectorStream
+// (and ComplexVectorStream, QuaternionVectorStream) vectors of one length, and MatrixStream, TensorStream and
+// TessarStream named arrays of one shape.
 template <class V> class StreamOf {
   public:
-    explicit StreamOf(std::string name, std::string domain = "time", size_t window = 1024)
-        : name_(std::move(name)), domain_(std::move(domain)), window_(window) {
-        if (window_ == 0) throw std::invalid_argument("a stream's window must be above 0");
-    }
+    explicit StreamOf(std::string name, std::string domain = "time", size_t window = 0)
+        : name_(std::move(name)), domain_(std::move(domain)), window_(window) {}
     void write(double t, V v) {
         if (!std::isfinite(t)) throw std::invalid_argument("a stream's t must be a finite number");
+        if (v_.empty() && count_ == 0) {
+            const size_t most = std::max<size_t>(1, 4000000 / detail::numbers_in(v));
+            if (window_ == 0) window_ = std::min<size_t>(1024, most);
+            else if (window_ > most)
+                throw std::invalid_argument("stream " + name_ + ": the window can be at most " + std::to_string(most) + " samples this big");
+        } else if (!detail::same_shape(v, v_.front())) {
+            throw std::invalid_argument("stream " + name_ + ": every sample must have the first one's shape");
+        }
         x_.push_back(t);
         v_.push_back(v);
         if (x_.size() > window_) { x_.pop_front(); v_.pop_front(); }
         count_++;
-        std::string vals;
-        if constexpr (std::is_same_v<V, Complex>) vals = detail::jcomplexes(std::vector<Complex>(v_.begin(), v_.end()));
-        else vals = detail::jlist(detail::map(v_, detail::jnum));
         detail::emit(name_, "{\"domain\":" + detail::jstr(domain_) + ",\"x\":" + detail::jlist(detail::map(x_, detail::jnum)) +
-                                ",\"values\":" + vals + ",\"window\":" + std::to_string(window_) + ",\"count\":" +
+                                ",\"values\":" + detail::jvalues(v_, name_) + ",\"window\":" + std::to_string(window_) + ",\"count\":" +
                                 std::to_string(count_) + ",\"ended\":false}",
-                     "stream::" + domain_ + (std::is_same_v<V, Complex> ? "::complex" : "::float"));
+                     "stream::" + domain_ + "::" + detail::kind(v_.front()));
     }
 
   private:
@@ -6865,6 +7274,13 @@ template <class V> class StreamOf {
 };
 using Stream = StreamOf<double>;
 using ComplexStream = StreamOf<Complex>;
+using QuaternionStream = StreamOf<Quaternion>;
+using VectorStream = StreamOf<std::vector<double>>;
+using ComplexVectorStream = StreamOf<std::vector<Complex>>;
+using QuaternionVectorStream = StreamOf<std::vector<Quaternion>>;
+using MatrixStream = StreamOf<Matrix>;
+using TensorStream = StreamOf<Tensor>;
+using TessarStream = StreamOf<Tessar>;
 
 namespace detail {
 // A stream's .sig, read without a JSON library: the window's x and values, count and ended.
@@ -6885,6 +7301,7 @@ inline std::vector<double> numbers(const std::string& s, size_t i) {
     std::vector<double> out;
     if (i == std::string::npos || s[i] != '[') return out;
     size_t end = s.find(']', i);
+    if (end == std::string::npos) return out;
     std::string body = s.substr(i + 1, end - i - 1);
     std::stringstream ss(body);
     for (std::string t; std::getline(ss, t, ',');) {
@@ -6907,7 +7324,8 @@ inline StreamRead read_stream(const std::string& path) {
     ss << f.rdbuf();
     std::string s = ss.str();
     size_t vi = key(s, "values");
-    if (vi != std::string::npos && s[vi] == '{') throw std::runtime_error(path + " is a complex stream: read it in Python or Julia");
+    if (vi != std::string::npos && (s[vi] == '{' || s.compare(vi, 2, "[[") == 0 || s.compare(vi, 2, "[{") == 0))
+        throw std::runtime_error(path + " holds complex, quaternion, vector or array samples: read it as a signet::ComplexStreamIn, TessarStreamIn ...");
     r.x = numbers(s, key(s, "x"));
     r.v = numbers(s, vi);
     if (r.v.size() != r.x.size()) return StreamRead{};      // caught between writes: try again
@@ -6919,24 +7337,209 @@ inline StreamRead read_stream(const std::string& path) {
 }
 }  // namespace detail
 
-// A real stream input: auto s = signet::in<signet::StreamIn>("volts").
-// while (s.next(t, v)) follows it sample by sample until its module ends; s.latest(t, v) is the newest sample
-// (false before the first); s.window(x, v) the samples kept; s.ended() whether its module has ended.
-class StreamIn {
+namespace detail {
+// A small JSON reader (standard library only), for streams whose samples aren't plain numbers
+struct Json {
+    enum Kind { Null, Bool, Number, String, Array, Object } kind = Null;
+    double num = NAN;
+    bool b = false;
+    std::string str;
+    std::vector<Json> arr;
+    std::vector<std::pair<std::string, Json>> obj;
+    const Json& operator[](const std::string& k) const {
+        static const Json none;
+        for (const auto& p : obj) if (p.first == k) return p.second;
+        return none;
+    }
+    double number() const { return kind == Number ? num : NAN; }
+};
+inline Json parse_json(const std::string& s, size_t& i) {
+    auto ws = [&] { while (i < s.size() && std::isspace((unsigned char)s[i])) i++; };
+    auto bad = [&]() -> Json { throw std::runtime_error("bad JSON"); };
+    ws();
+    Json j;
+    if (i >= s.size()) return bad();
+    const char c = s[i];
+    if (c == '{' || c == '[') {
+        j.kind = c == '{' ? Json::Object : Json::Array;
+        i++;
+        ws();
+        if (i < s.size() && s[i] == (c == '{' ? '}' : ']')) { i++; return j; }
+        for (;;) {
+            if (c == '{') {
+                Json k = parse_json(s, i);
+                ws();
+                if (k.kind != Json::String || i >= s.size() || s[i] != ':') return bad();
+                i++;
+                j.obj.emplace_back(k.str, parse_json(s, i));
+            } else {
+                j.arr.push_back(parse_json(s, i));
+            }
+            ws();
+            if (i < s.size() && s[i] == ',') { i++; continue; }
+            if (i < s.size() && s[i] == (c == '{' ? '}' : ']')) { i++; return j; }
+            return bad();
+        }
+    }
+    if (c == '"') {
+        j.kind = Json::String;
+        for (i++; i < s.size() && s[i] != '"'; i++) {
+            if (s[i] != '\\') { j.str += s[i]; continue; }
+            if (++i >= s.size()) return bad();
+            const char e = s[i];
+            if (e == 'u' && i + 4 < s.size()) {         // \uXXXX as UTF-8
+                unsigned u = std::stoul(s.substr(i + 1, 4), nullptr, 16);
+                i += 4;
+                if (u < 0x80) j.str += (char)u;
+                else if (u < 0x800) { j.str += (char)(0xC0 | u >> 6); j.str += (char)(0x80 | (u & 0x3F)); }
+                else { j.str += (char)(0xE0 | u >> 12); j.str += (char)(0x80 | (u >> 6 & 0x3F)); j.str += (char)(0x80 | (u & 0x3F)); }
+            } else {
+                j.str += e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e == 'b' ? '\b' : e == 'f' ? '\f' : e;
+            }
+        }
+        if (i >= s.size()) return bad();
+        i++;
+        return j;
+    }
+    if (s.compare(i, 4, "null") == 0) { i += 4; return j; }
+    if (s.compare(i, 4, "true") == 0) { i += 4; j.kind = Json::Bool; j.b = true; return j; }
+    if (s.compare(i, 5, "false") == 0) { i += 5; j.kind = Json::Bool; return j; }
+    char* e = nullptr;
+    j.num = std::strtod(s.c_str() + i, &e);
+    if (e == s.c_str() + i) return bad();
+    j.kind = Json::Number;
+    i = e - s.c_str();
+    return j;
+}
+inline std::vector<double> nums(const Json& a) {
+    std::vector<double> v;
+    for (const auto& e : a.arr) v.push_back(e.number());
+    return v;
+}
+// A matrix, tensor or tessar from its JSON
+template <size_t N> Grid<N> grid_json(const Json& g) {
+    Grid<N> t;
+    const auto& ax = g["axes"].arr;
+    if (ax.size() != N) throw std::runtime_error("a stream sample isn't a " + Grid<N>::word());
+    for (size_t k = 0; k < N; k++) {
+        t.names.push_back(ax[k]["name"].str);
+        t.coords.push_back(nums(ax[k]["coords"]));
+        t.units[k] = ax[k]["units"].str;
+    }
+    const Json& v = g["values"];
+    const bool cx = v.kind == Json::Object;
+    std::function<void(const Json&, size_t, std::vector<double>&)> flat = [&](const Json& a, size_t d, std::vector<double>& out) {
+        if (d == N) { out.push_back(a.number()); return; }
+        for (const auto& e : a.arr) flat(e, d + 1, out);
+    };
+    flat(cx ? v["re"] : v, 0, t.cells);
+    if (cx) {
+        flat(v["im"], 0, t.imag);
+        for (size_t c = 0; c < t.cells.size(); c++) if (std::isnan(t.cells[c])) t.imag[c] = NAN;
+    }
+    for (const auto& r : g["regions"].arr) {
+        std::vector<std::array<size_t, N>> cs;
+        for (const auto& c : r["cells"].arr) {
+            std::array<size_t, N> a{};
+            for (size_t k = 0; k < N && k < c.arr.size(); k++) a[k] = (size_t)c.arr[k].number();
+            cs.push_back(a);
+        }
+        t.regs.emplace_back(r["id"].str, cs);
+    }
+    if (g["lattice"].kind == Json::Object) {
+        t.lattice.type = g["lattice"]["type"].str;
+        t.lattice.parity = (int)g["lattice"]["parity"].number();
+    }
+    return t;
+}
+// Sample i of a stream's values, as V; how many samples the values hold
+template <class V> V sample_json(const Json& vals, size_t i) {
+    auto part = [&](const char* k) -> const Json& { return vals[k].arr.at(i); };
+    if constexpr (std::is_same_v<V, double>) return vals.arr.at(i).number();
+    else if constexpr (std::is_same_v<V, Complex>) return {part("re").number(), part("im").number()};
+    else if constexpr (std::is_same_v<V, Quaternion>) return {part("w").number(), part("x").number(), part("y").number(), part("z").number()};
+    else if constexpr (std::is_same_v<V, std::vector<double>>) return nums(vals.arr.at(i));
+    else if constexpr (std::is_same_v<V, std::vector<Complex>>) {
+        auto re = nums(part("re")), im = nums(part("im"));
+        V v;
+        for (size_t k = 0; k < re.size(); k++) v.emplace_back(re[k], k < im.size() ? im[k] : NAN);
+        return v;
+    } else if constexpr (std::is_same_v<V, std::vector<Quaternion>>) {
+        auto w = nums(part("w")), x = nums(part("x")), y = nums(part("y")), z = nums(part("z"));
+        V v;
+        for (size_t k = 0; k < w.size(); k++) v.push_back({w[k], x.at(k), y.at(k), z.at(k)});
+        return v;
+    } else {
+        return grid_json<std::tuple_size_v<decltype(std::declval<V>().extents())>>(vals.arr.at(i));
+    }
+}
+inline size_t samples_json(const Json& vals) {
+    if (vals.kind == Json::Object) return (vals["re"].kind == Json::Array ? vals["re"] : vals["w"]).arr.size();
+    return vals.arr.size();
+}
+template <class V> std::string kind_word() {
+    if constexpr (std::is_same_v<V, double>) return "float";
+    else if constexpr (std::is_same_v<V, Complex> || std::is_same_v<V, Quaternion> || std::is_same_v<V, std::vector<double>> ||
+                       std::is_same_v<V, std::vector<Complex>> || std::is_same_v<V, std::vector<Quaternion>>) return kind(V{});
+    else return V::word();
+}
+template <class V> struct Rows {
+    std::vector<double> x;
+    std::vector<V> v;
+    long long count = 0;
+    bool ended = false;
+};
+// A stream's window, its samples ever written and whether it has ended; empty if caught between writes
+template <class V> Rows<V> read_rows(const std::string& path) {
+    Rows<V> r;
+    if constexpr (std::is_same_v<V, double>) {
+        auto s = read_stream(path);
+        r.x = s.x, r.v = s.v, r.count = s.count, r.ended = s.ended;
+    } else {
+        std::ifstream f(path);
+        if (!f) return r;
+        std::stringstream ss;
+        ss << f.rdbuf();
+        Json j;
+        try { size_t i = 0; j = parse_json(ss.str(), i); } catch (const std::exception&) { return r; }
+        const std::string type = j["type"].str, want = kind_word<V>();
+        if (type == "stream") return r;          // no samples yet
+        const size_t at = type.find("::", 8);
+        const std::string kind = at == std::string::npos ? "" : type.substr(at + 2);
+        if (kind.compare(0, want.size(), want) != 0)
+            throw std::runtime_error(path + " is " + type + ", not a stream of " + want);
+        const Json& val = j["value"];
+        r.x = nums(val["x"]);
+        if (samples_json(val["values"]) != r.x.size()) return Rows<V>{};
+        for (size_t i = 0; i < r.x.size(); i++) r.v.push_back(sample_json<V>(val["values"], i));
+        r.count = val["count"].kind == Json::Number ? (long long)val["count"].num : (long long)r.x.size();
+        r.ended = val["ended"].kind == Json::Bool && val["ended"].b;
+    }
+    return r;
+}
+}  // namespace detail
+
+// A stream input: auto s = signet::in<signet::StreamIn>("volts") for real samples; ComplexStreamIn,
+// QuaternionStreamIn, VectorStreamIn, ComplexVectorStreamIn, QuaternionVectorStreamIn, MatrixStreamIn,
+// TensorStreamIn and TessarStreamIn for the rest. while (s.next(t, v)) follows it sample by sample until its module
+// ends; s.latest(t, v) is the newest sample (false before the first); s.window(x, v) the samples kept; s.ended()
+// whether its module has ended.
+template <class V> class StreamInOf {
   public:
-    explicit StreamIn(std::vector<std::string> paths) : paths_(std::move(paths)), seen_(paths_.size(), 0) {}
-    bool latest(double& t, double& v) const {
-        std::vector<double> x, y;
+    explicit StreamInOf(std::vector<std::string> paths) : paths_(std::move(paths)), seen_(paths_.size(), 0) {}
+    bool latest(double& t, V& v) const {
+        std::vector<double> x;
+        std::vector<V> y;
         window(x, y);
         if (x.empty()) return false;
         t = x.back();
         v = y.back();
         return true;
     }
-    void window(std::vector<double>& x, std::vector<double>& v) const {
-        std::vector<std::pair<double, double>> rows;
+    void window(std::vector<double>& x, std::vector<V>& v) const {
+        std::vector<std::pair<double, V>> rows;
         for (const auto& p : paths_) {
-            auto r = detail::read_stream(p);
+            auto r = detail::read_rows<V>(p);
             for (size_t i = 0; i < r.x.size(); i++) rows.emplace_back(r.x[i], r.v[i]);
         }
         std::stable_sort(rows.begin(), rows.end(), [](auto& a, auto& b) { return a.first < b.first; });
@@ -6945,15 +7548,15 @@ class StreamIn {
         for (auto& r : rows) { x.push_back(r.first); v.push_back(r.second); }
     }
     bool ended() const {
-        for (const auto& p : paths_) if (!detail::read_stream(p).ended) return false;
+        for (const auto& p : paths_) if (!detail::read_rows<V>(p).ended) return false;
         return true;
     }
-    bool next(double& t, double& v) {
+    bool next(double& t, V& v) {
         while (queue_.empty()) {
             bool done = true;
-            std::vector<std::pair<double, double>> got;
+            std::vector<std::pair<double, V>> got;
             for (size_t k = 0; k < paths_.size(); k++) {
-                auto r = detail::read_stream(paths_[k]);
+                auto r = detail::read_rows<V>(paths_[k]);
                 long long n = std::min<long long>(r.count - seen_[k], (long long)r.x.size());
                 for (long long i = (long long)r.x.size() - n; n > 0 && i < (long long)r.x.size(); i++) got.emplace_back(r.x[i], r.v[i]);
                 seen_[k] = std::max(seen_[k], r.count);
@@ -6975,16 +7578,25 @@ class StreamIn {
   private:
     std::vector<std::string> paths_;
     std::vector<long long> seen_;
-    std::deque<std::pair<double, double>> queue_;
+    std::deque<std::pair<double, V>> queue_;
 };
+using StreamIn = StreamInOf<double>;
+using ComplexStreamIn = StreamInOf<Complex>;
+using QuaternionStreamIn = StreamInOf<Quaternion>;
+using VectorStreamIn = StreamInOf<std::vector<double>>;
+using ComplexVectorStreamIn = StreamInOf<std::vector<Complex>>;
+using QuaternionVectorStreamIn = StreamInOf<std::vector<Quaternion>>;
+using MatrixStreamIn = StreamInOf<Matrix>;
+using TensorStreamIn = StreamInOf<Tensor>;
+using TessarStreamIn = StreamInOf<Tessar>;
 
 namespace detail {
-template <> struct Reader<StreamIn> {
-    static StreamIn read(const std::string& n, const Record& r) {
+template <class V> struct Reader<StreamInOf<V>> {
+    static StreamInOf<V> read(const std::string& n, const Record& r) {
         need(n, r, "st", "a stream");
         std::vector<std::string> paths;
         for (const auto& t : r.tok) paths.push_back(unescape(t));
-        return StreamIn(paths);
+        return StreamInOf<V>(paths);
     }
 };
 }  // namespace detail
@@ -6995,8 +7607,8 @@ namespace sf = signet;   // for modules written against the older starfire_signa
 '''
 _RS_HELPER = r'''// signet.rs:  SIGNALS FOR RUST MODULES (standard library only)
 // AUTHOR:     DANIEL DESAI
-// UPDATED:    2026-11-17
-// VERSION:    0.7.0
+// UPDATED:    2026-12-23
+// VERSION:    0.8.1
 //
 // Built into signet.py: Signet and Starfire compile a module against this as the crate `signet`, so a
 // module just says `use signet::{get_f64, put};`. Inputs: get_f64("voltage"). Outputs: put("power", &power, "float").
@@ -7205,6 +7817,31 @@ pub fn get_series(name: &str) -> Series<f64> {
     }
 }
 
+// A series of vectors: xv, xvc, xvq (domain, n, m, x..., then n vectors of m values, w numbers each)
+fn vec_series<V>(name: &str, shape: &str, want: &str, w: usize, f: fn(&[String]) -> V) -> Series<Vec<V>> {
+    let r = rec(name, shape, want);
+    let n: usize = r.tok[1].parse().unwrap_or(0);
+    let m: usize = r.tok[2].parse().unwrap_or(0);
+    let vals = &r.tok[3 + n..3 + n + n * m * w];
+    Series {
+        domain: r.tok[0].clone(),
+        x: r.tok[3..3 + n].iter().map(|t| num(t)).collect(),
+        values: (0..n).map(|i| vals[i * m * w..(i + 1) * m * w].chunks(w).map(f).collect()).collect(),
+    }
+}
+
+pub fn get_vec_series(name: &str) -> Series<Vec<f64>> {
+    vec_series(name, "xv", "a series of real vectors", 1, |p| num(&p[0]))
+}
+
+pub fn get_vec_complex_series(name: &str) -> Series<Vec<Complex>> {
+    vec_series(name, "xvc", "a series of complex vectors", 2, |p| Complex { re: num(&p[0]), im: num(&p[1]) })
+}
+
+pub fn get_vec_quaternion_series(name: &str) -> Series<Vec<Quaternion>> {
+    vec_series(name, "xvq", "a series of quaternion vectors", 4, quat)
+}
+
 pub fn get_complex_series(name: &str) -> Series<Complex> {
     let r = rec(name, "xc", "a complex series");
     let n: usize = r.tok[1].parse().unwrap_or(0);
@@ -7345,18 +7982,30 @@ fn emit(name: &str, json: &str, ty: &str) {
     std::fs::rename(&tmp, &path).unwrap_or_else(|e| fail(&format!("can't rename {tmp}: {e}")));
 }
 
-/// What a stream holds: f64 or Complex.
+/// What a stream holds: f64, Complex or Quaternion.
 pub trait StreamValue: Copy {
     const KIND: &'static str;
+    const RANK: usize;                  // 0 real, 1 complex, 2 quaternion: a stream reads any rank up to its own
     fn jvalues(v: &[Self]) -> String;
+    fn from_parts(p: [f64; 4]) -> Self;
 }
 impl StreamValue for f64 {
     const KIND: &'static str = "float";
+    const RANK: usize = 0;
     fn jvalues(v: &[f64]) -> String { jlist(v, |e| jnum(*e)) }
+    fn from_parts(p: [f64; 4]) -> f64 { p[0] }
 }
 impl StreamValue for Complex {
     const KIND: &'static str = "complex";
+    const RANK: usize = 1;
     fn jvalues(v: &[Complex]) -> String { jcomplexes(v) }
+    fn from_parts(p: [f64; 4]) -> Complex { Complex { re: p[0], im: p[1] } }
+}
+impl StreamValue for Quaternion {
+    const KIND: &'static str = "quaternion";
+    const RANK: usize = 2;
+    fn jvalues(v: &[Quaternion]) -> String { jquats(v) }
+    fn from_parts(p: [f64; 4]) -> Quaternion { Quaternion { w: p[0], x: p[1], y: p[2], z: p[3] } }
 }
 
 /// An output stream: `let mut s = Stream::<f64>::new("volts", "time", 1024); s.write(t, v);`. Its .sig keeps the
@@ -7423,60 +8072,79 @@ fn numbers(s: &str, at: Option<usize>) -> Vec<f64> {
     s[i + 1..end].split(',').map(str::trim).filter(|t| !t.is_empty()).map(|t| if t == "null" { f64::NAN } else { num(t) }).collect()
 }
 
-fn read_stream(path: &str) -> (Vec<f64>, Vec<f64>, u64, bool) {
+fn read_stream<V: StreamValue>(path: &str) -> (Vec<f64>, Vec<V>, u64, bool) {
     let Ok(s) = std::fs::read_to_string(path) else { return (Vec::new(), Vec::new(), 0, false) };
     let vi = key(&s, "values");
-    if vi.map_or(false, |i| s[i..].starts_with('{')) {
-        fail(&format!("{path} is a complex stream: read it in Python or Julia"));
+    if vi.map_or(false, |i| s[i..].starts_with("[[") || s[i..].starts_with("[{")) {
+        fail(&format!("{path} holds vector or array samples: read it in C++, Python or Julia"));
     }
-    let (x, v) = (numbers(&s, key(&s, "x")), numbers(&s, vi));
-    if x.len() != v.len() { return (Vec::new(), Vec::new(), 0, false); }     // caught between writes
+    let obj = vi.filter(|&i| s[i..].starts_with('{'));
+    let has = obj.map_or(0, |i| if key(&s[i..], "w").is_some() { 2 } else { 1 });
+    if has > V::RANK {
+        fail(&format!("{path} is a {} stream: read it with get_{}_stream", ["", "complex", "quaternion"][has], ["", "complex", "quaternion"][has]));
+    }
+    let x = numbers(&s, key(&s, "x"));
+    let parts: Vec<Vec<f64>> = match obj {
+        Some(i) => (if has == 2 { &["w", "x", "y", "z"][..] } else { &["re", "im"][..] }).iter()
+            .map(|k| numbers(&s[i..], key(&s[i..], k))).collect(),
+        None => vec![numbers(&s, vi)],
+    };
+    if parts.iter().any(|p| p.len() != x.len()) { return (Vec::new(), Vec::new(), 0, false); }     // caught between writes
+    let v = (0..x.len()).map(|i| {
+        let mut q = [0.0; 4];
+        for (k, p) in parts.iter().enumerate() { q[k] = p[i]; }
+        V::from_parts(q)
+    }).collect();
     let count = key(&s, "count").map(|i| s[i..].chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse().unwrap_or(0))
         .unwrap_or(x.len() as u64);
     let ended = key(&s, "ended").map_or(false, |i| s[i..].starts_with('t'));
     (x, v, count, ended)
 }
 
-/// A real stream input: `let mut s = get_stream("volts");`. `for (t, v) in &mut s` (or `s.next()`) follows it
-/// sample by sample until its module ends; `s.latest()` is the newest sample; `s.window()` the samples kept.
-pub struct StreamIn {
+/// A stream input: `let mut s = get_stream("volts");` (real), `get_complex_stream`, `get_quaternion_stream`.
+/// `for (t, v) in &mut s` (or `s.next()`) follows it sample by sample until its module ends; `s.latest()` is the
+/// newest sample; `s.window()` the samples kept.
+pub struct StreamIn<V: StreamValue = f64> {
     paths: Vec<String>,
     seen: Vec<u64>,
-    queue: VecDeque<(f64, f64)>,
+    queue: VecDeque<(f64, V)>,
 }
 
-pub fn get_stream(name: &str) -> StreamIn {
+fn stream_in<V: StreamValue>(name: &str) -> StreamIn<V> {
     let r = rec(name, "st", "a stream");
     let paths: Vec<String> = r.tok.iter().map(|t| unescape(t)).collect();
     StreamIn { seen: vec![0; paths.len()], paths, queue: VecDeque::new() }
 }
+pub fn get_stream(name: &str) -> StreamIn<f64> { stream_in(name) }
+pub fn get_complex_stream(name: &str) -> StreamIn<Complex> { stream_in(name) }
+pub fn get_quaternion_stream(name: &str) -> StreamIn<Quaternion> { stream_in(name) }
 
-impl StreamIn {
-    pub fn window(&self) -> Vec<(f64, f64)> {
-        let mut rows: Vec<(f64, f64)> = Vec::new();
+impl<V: StreamValue> StreamIn<V> {
+    pub fn window(&self) -> Vec<(f64, V)> {
+        let mut rows: Vec<(f64, V)> = Vec::new();
         for p in &self.paths {
-            let (x, v, _, _) = read_stream(p);
+            let (x, v, _, _) = read_stream::<V>(p);
             rows.extend(x.into_iter().zip(v));
         }
         rows.sort_by(|a, b| a.0.total_cmp(&b.0));
         rows
     }
-    pub fn latest(&self) -> Option<(f64, f64)> {
+    pub fn latest(&self) -> Option<(f64, V)> {
         self.window().last().copied()
     }
     pub fn ended(&self) -> bool {
-        self.paths.iter().all(|p| read_stream(p).3)
+        self.paths.iter().all(|p| read_stream::<V>(p).3)
     }
 }
 
-impl Iterator for StreamIn {
-    type Item = (f64, f64);
-    fn next(&mut self) -> Option<(f64, f64)> {
+impl<V: StreamValue> Iterator for StreamIn<V> {
+    type Item = (f64, V);
+    fn next(&mut self) -> Option<(f64, V)> {
         while self.queue.is_empty() {
             let mut done = true;
-            let mut got: Vec<(f64, f64)> = Vec::new();
+            let mut got: Vec<(f64, V)> = Vec::new();
             for (k, p) in self.paths.iter().enumerate() {
-                let (x, v, count, ended) = read_stream(p);
+                let (x, v, count, ended) = read_stream::<V>(p);
                 let n = (count.saturating_sub(self.seen[k]) as usize).min(x.len());
                 got.extend(x[x.len() - n..].iter().copied().zip(v[v.len() - n..].iter().copied()));
                 self.seen[k] = self.seen[k].max(count);
@@ -7495,8 +8163,8 @@ impl Iterator for StreamIn {
 '''
 _ADS_HELPER = r'''--  signet.ads:  SIGNALS FOR ADA MODULES (Ada 2012, standard library only)
 --  AUTHOR:      DANIEL DESAI
---  UPDATED:     2026-11-17
---  VERSION:     0.7.0
+--  UPDATED:     2026-12-23
+--  VERSION:     0.8.1
 --
 --  Built into signet.py: Signet and Starfire put this on the compiler's search path, so a module
 --  just says "with Signet;". Inputs: Signet.Get_Float ("voltage"). Outputs: Signet.Put ("power", P, "float").
@@ -7541,6 +8209,29 @@ package Signet is
       Values : Quaternion_Vector (1 .. N);
    end record;
 
+   --  A series of vectors, each M long: Values (I, K) is sample I's element K
+   type Float_Matrix      is array (Positive range <>, Positive range <>) of Long_Float;
+   type Complex_Matrix    is array (Positive range <>, Positive range <>) of Complex;
+   type Quaternion_Matrix is array (Positive range <>, Positive range <>) of Quaternion;
+
+   type Vector_Series (N, M : Natural) is record
+      Domain : Text;
+      X      : Float_Vector (1 .. N);
+      Values : Float_Matrix (1 .. N, 1 .. M);
+   end record;
+
+   type Complex_Vector_Series (N, M : Natural) is record
+      Domain : Text;
+      X      : Float_Vector (1 .. N);
+      Values : Complex_Matrix (1 .. N, 1 .. M);
+   end record;
+
+   type Quaternion_Vector_Series (N, M : Natural) is record
+      Domain : Text;
+      X      : Float_Vector (1 .. N);
+      Values : Quaternion_Matrix (1 .. N, 1 .. M);
+   end record;
+
    function Has (Name : String) return Boolean;
 
    --  Inputs; null reads as NaN
@@ -7558,6 +8249,9 @@ package Signet is
    function Get_Quaternion     (Name : String) return Quaternion;      --  a real or complex number promotes
    function Get_Quaternions    (Name : String) return Quaternion_Vector;
    function Get_Quaternion_Series (Name : String) return Quaternion_Series;
+   function Get_Vector_Series     (Name : String) return Vector_Series;
+   function Get_Complex_Vector_Series    (Name : String) return Complex_Vector_Series;
+   function Get_Quaternion_Vector_Series (Name : String) return Quaternion_Vector_Series;
 
    --  Outputs: <prefix>-<module>.<name>.sig. Kind is the Signet type ("float", "vector::float", ...),
    --  or "" for the value's own; a float Kind turns whole numbers into floats.
@@ -7591,13 +8285,23 @@ package Signet is
       Values       : Complex_Vector (1 .. Window);
    end record;
 
+   type Quaternion_Stream (Window : Positive) is record
+      Name, Domain : Text;
+      Count        : Natural := 0;
+      X            : Float_Vector (1 .. Window);
+      Values       : Quaternion_Vector (1 .. Window);
+   end record;
+
    function Open (Name : String; Domain : String := "time"; Window : Positive := 1024) return Stream;
    function Open_Complex (Name : String; Domain : String := "time"; Window : Positive := 1024) return Complex_Stream;
+   function Open_Quaternion (Name : String; Domain : String := "time"; Window : Positive := 1024) return Quaternion_Stream;
    procedure Write (S : in out Stream; T : Long_Float; Value : Long_Float);
    procedure Write (S : in out Complex_Stream; T : Long_Float; Value : Complex);
+   procedure Write (S : in out Quaternion_Stream; T : Long_Float; Value : Quaternion);
 
-   --  A real stream input: S : Signet.Stream_In := Signet.Get_Stream ("volts"); then
-   --  while Signet.Next (S, T, V) loop ... end loop follows it sample by sample until its module ends.
+   --  A stream input: S : Signet.Stream_In := Signet.Get_Stream ("volts"); then
+   --  while Signet.Next (S, T, V) loop ... end loop follows it sample by sample until its module ends; V is a
+   --  Long_Float, Complex or Quaternion, and reads a stream of that kind or a simpler one.
    --  Signet.Latest (S, T, V) is False before the first sample; Signet.Ended (S) once its module has ended.
    type Stream_In is record
       Path : Text;
@@ -7606,15 +8310,19 @@ package Signet is
 
    function Get_Stream (Name : String) return Stream_In;
    function Next   (S : in out Stream_In; T, Value : out Long_Float) return Boolean;
+   function Next   (S : in out Stream_In; T : out Long_Float; Value : out Complex) return Boolean;
+   function Next   (S : in out Stream_In; T : out Long_Float; Value : out Quaternion) return Boolean;
    function Latest (S : Stream_In; T, Value : out Long_Float) return Boolean;
+   function Latest (S : Stream_In; T : out Long_Float; Value : out Complex) return Boolean;
+   function Latest (S : Stream_In; T : out Long_Float; Value : out Quaternion) return Boolean;
    function Ended  (S : Stream_In) return Boolean;
 
 end Signet;
 '''
 _ADB_HELPER = r'''--  signet.adb:  SIGNALS FOR ADA MODULES (body)
 --  AUTHOR:      DANIEL DESAI
---  UPDATED:     2026-11-17
---  VERSION:     0.7.0
+--  UPDATED:     2026-12-23
+--  VERSION:     0.8.1
 
 with Ada.Containers.Vectors;
 with Ada.Environment_Variables;
@@ -7978,6 +8686,60 @@ package body Signet is
       return R;
    end Get_Quaternion_Series;
 
+   --  A series of vectors: xv, xvc, xvq (domain, n, m, x..., then n vectors of m values)
+   function Get_Vector_Series (Name : String) return Vector_Series is
+      It : constant Item := Get (Name, "xv", "a series of real vectors");
+      T  : constant Text_Vector := Tokens (To_String (It.Data));
+      N  : constant Natural := Natural'Value (To_String (T (T'First + 1)));
+      M  : constant Natural := Natural'Value (To_String (T (T'First + 2)));
+      R  : Vector_Series (N, M);
+   begin
+      R.Domain := T (T'First);
+      for I in 1 .. N loop
+         R.X (I) := Num (To_String (T (T'First + 2 + I)));
+         for K in 1 .. M loop
+            R.Values (I, K) := Num (To_String (T (T'First + 2 + N + M * (I - 1) + K)));
+         end loop;
+      end loop;
+      return R;
+   end Get_Vector_Series;
+
+   function Get_Complex_Vector_Series (Name : String) return Complex_Vector_Series is
+      It : constant Item := Get (Name, "xvc", "a series of complex vectors");
+      T  : constant Text_Vector := Tokens (To_String (It.Data));
+      N  : constant Natural := Natural'Value (To_String (T (T'First + 1)));
+      M  : constant Natural := Natural'Value (To_String (T (T'First + 2)));
+      R  : Complex_Vector_Series (N, M);
+      J  : Positive;
+   begin
+      R.Domain := T (T'First);
+      for I in 1 .. N loop
+         R.X (I) := Num (To_String (T (T'First + 2 + I)));
+         for K in 1 .. M loop
+            J := T'First + 3 + N + 2 * (M * (I - 1) + K - 1);
+            R.Values (I, K) := (Num (To_String (T (J))), Num (To_String (T (J + 1))));
+         end loop;
+      end loop;
+      return R;
+   end Get_Complex_Vector_Series;
+
+   function Get_Quaternion_Vector_Series (Name : String) return Quaternion_Vector_Series is
+      It : constant Item := Get (Name, "xvq", "a series of quaternion vectors");
+      T  : constant Text_Vector := Tokens (To_String (It.Data));
+      N  : constant Natural := Natural'Value (To_String (T (T'First + 1)));
+      M  : constant Natural := Natural'Value (To_String (T (T'First + 2)));
+      R  : Quaternion_Vector_Series (N, M);
+   begin
+      R.Domain := T (T'First);
+      for I in 1 .. N loop
+         R.X (I) := Num (To_String (T (T'First + 2 + I)));
+         for K in 1 .. M loop
+            R.Values (I, K) := Quat (T, T'First + 3 + N + 4 * (M * (I - 1) + K - 1));
+         end loop;
+      end loop;
+      return R;
+   end Get_Quaternion_Vector_Series;
+
    --  JSON text. NaN and infinity are null, and a float always shows a "."
    function Trim (S : String) return String is
       A : Natural := S'First;
@@ -8213,6 +8975,12 @@ package body Signet is
               Count => 0, X => (others => 0.0), Values => (others => (0.0, 0.0)));
    end Open_Complex;
 
+   function Open_Quaternion (Name : String; Domain : String := "time"; Window : Positive := 1024) return Quaternion_Stream is
+   begin
+      return (Window => Window, Name => To_Unbounded_String (Name), Domain => To_Unbounded_String (Domain),
+              Count => 0, X => (others => 0.0), Values => (others => (0.0, 0.0, 0.0, 0.0)));
+   end Open_Quaternion;
+
    function Stream_Json (Domain : String; X, Values : String; Window, Count : Natural) return String is
      ("{""domain"":" & JStr (Domain) & ",""x"":" & X & ",""values"":" & Values & ",""window"":" &
       Ada.Strings.Fixed.Trim (Natural'Image (Window), Ada.Strings.Left) & ",""count"":" &
@@ -8254,9 +9022,29 @@ package body Signet is
             "stream::" & To_String (S.Domain) & "::complex");
    end Write;
 
+   procedure Write (S : in out Quaternion_Stream; T : Long_Float; Value : Quaternion) is
+      N : Positive;
+   begin
+      if not T'Valid or else abs T > Long_Float'Last then
+         raise Error with "a stream's t must be a finite number";
+      end if;
+      S.Count := S.Count + 1;
+      if S.Count > S.Window then
+         S.X (1 .. S.Window - 1) := S.X (2 .. S.Window);
+         S.Values (1 .. S.Window - 1) := S.Values (2 .. S.Window);
+      end if;
+      N := Natural'Min (S.Count, S.Window);
+      S.X (N) := T;
+      S.Values (N) := Value;
+      Emit (To_String (S.Name), Stream_Json (To_String (S.Domain), JFloats (S.X (1 .. N)), JQuats (S.Values (1 .. N)), S.Window, S.Count),
+            "stream::" & To_String (S.Domain) & "::quaternion");
+   end Write;
+
    --  A stream's .sig, read without a JSON library
+   --  Each sample as a quaternion (a complex one as W + Xi)
    type Stream_Read (N : Natural) is record
-      X, V  : Float_Vector (1 .. N);
+      X     : Float_Vector (1 .. N);
+      V     : Quaternion_Vector (1 .. N);
       Count : Long_Long_Integer;
       Done  : Boolean;
    end record;
@@ -8306,6 +9094,9 @@ package body Signet is
          return (1 .. 0 => 0.0);
       end if;
       Stop := Ada.Strings.Fixed.Index (S, "]", I);
+      if Stop = 0 then
+         return (1 .. 0 => 0.0);
+      end if;
       declare
          List : constant String := S (I + 1 .. Stop - 1);
       begin
@@ -8333,23 +9124,40 @@ package body Signet is
       end;
    end Numbers;
 
-   function Read_Stream (Path : String) return Stream_Read is
-      S  : constant String := Read_File (Path);
-      VI : constant Natural := Key_At (S, "values");
+   --  Rank: 0 real, 1 complex, 2 quaternion; a stream of a higher rank is refused
+   function Read_Stream (Path : String; Rank : Natural) return Stream_Read is
+      S   : constant String := Read_File (Path);
+      VI  : constant Natural := Key_At (S, "values");
+      Has : Natural := 0;
+      Empty : constant Stream_Read := (N => 0, X => (others => 0.0), V => (others => (0.0, 0.0, 0.0, 0.0)), Count => 0, Done => False);
    begin
+      if VI /= 0 and then VI < S'Last and then S (VI) = '[' and then S (VI + 1) in '[' | '{' then
+         raise Error with Path & " holds vector or array samples: read it in C++, Python or Julia";
+      end if;
       if VI /= 0 and then S (VI) = '{' then
-         raise Error with Path & " is a complex stream: read it in Python or Julia";
+         Has := (if Key_At (S (VI .. S'Last), "w") /= 0 then 2 else 1);
+      end if;
+      if Has > Rank then
+         raise Error with Path & " is a " & (if Has = 2 then "quaternion" else "complex") & " stream: read it into a "
+           & (if Has = 2 then "Quaternion" else "Complex");
       end if;
       declare
-         X   : constant Float_Vector := Numbers (S, Key_At (S, "x"));
-         V   : constant Float_Vector := Numbers (S, VI);
-         CI  : constant Natural := Key_At (S, "count");
-         EI  : constant Natural := Key_At (S, "ended");
-         Cnt : Long_Long_Integer := X'Length;
+         Tail : constant String := (if VI = 0 then "" else S (VI .. S'Last));
+         X    : constant Float_Vector := Numbers (S, Key_At (S, "x"));
+         P1   : constant Float_Vector := (case Has is when 0 => Numbers (S, VI), when 1 => Numbers (S, Key_At (Tail, "re")),
+                                          when others => Numbers (S, Key_At (Tail, "w")));
+         P2   : constant Float_Vector := (case Has is when 0 => P1, when 1 => Numbers (S, Key_At (Tail, "im")),
+                                          when others => Numbers (S, Key_At (Tail, "x")));
+         P3   : constant Float_Vector := (if Has = 2 then Numbers (S, Key_At (Tail, "y")) else P1);
+         P4   : constant Float_Vector := (if Has = 2 then Numbers (S, Key_At (Tail, "z")) else P1);
+         CI   : constant Natural := Key_At (S, "count");
+         EI   : constant Natural := Key_At (S, "ended");
+         Cnt  : Long_Long_Integer := X'Length;
          Last : Natural;
+         R    : Stream_Read (X'Length);
       begin
-         if X'Length /= V'Length then        --  caught between writes: try again
-            return (N => 0, X => (others => 0.0), V => (others => 0.0), Count => 0, Done => False);
+         if P1'Length /= X'Length or else P2'Length /= X'Length or else P3'Length /= X'Length or else P4'Length /= X'Length then
+            return Empty;                      --  caught between writes: try again
          end if;
          if CI /= 0 then
             Last := CI;
@@ -8358,7 +9166,16 @@ package body Signet is
             end loop;
             Cnt := Long_Long_Integer'Value (S (CI .. Last - 1));
          end if;
-         return (N => X'Length, X => X, V => V, Count => Cnt, Done => EI /= 0 and then S (EI) = 't');
+         R.X := X;
+         for I in 1 .. X'Length loop
+            R.V (I) := (W => P1 (P1'First + I - 1),
+                        X => (if Has >= 1 then P2 (P2'First + I - 1) else 0.0),
+                        Y => (if Has = 2 then P3 (P3'First + I - 1) else 0.0),
+                        Z => (if Has = 2 then P4 (P4'First + I - 1) else 0.0));
+         end loop;
+         R.Count := Cnt;
+         R.Done := EI /= 0 and then S (EI) = 't';
+         return R;
       end;
    end Read_Stream;
 
@@ -8372,13 +9189,13 @@ package body Signet is
       return (Path => To_Unbounded_String (Unescape (To_String (T (T'First)))), Seen => 0);
    end Get_Stream;
 
-   function Next (S : in out Stream_In; T, Value : out Long_Float) return Boolean is
+   function Next_Q (S : in out Stream_In; Rank : Natural; T : out Long_Float; Value : out Quaternion) return Boolean is
    begin
       T := 0.0;
-      Value := 0.0;
+      Value := (0.0, 0.0, 0.0, 0.0);
       loop
          declare
-            R : constant Stream_Read := Read_Stream (To_String (S.Path));
+            R : constant Stream_Read := Read_Stream (To_String (S.Path), Rank);
          begin
             if R.Count > S.Seen and then R.N > 0 then
                declare
@@ -8396,32 +9213,74 @@ package body Signet is
          end;
          delay 0.02;
       end loop;
-   end Next;
+   end Next_Q;
 
-   function Latest (S : Stream_In; T, Value : out Long_Float) return Boolean is
-      R : constant Stream_Read := Read_Stream (To_String (S.Path));
+   function Latest_Q (S : Stream_In; Rank : Natural; T : out Long_Float; Value : out Quaternion) return Boolean is
+      R : constant Stream_Read := Read_Stream (To_String (S.Path), Rank);
    begin
       T := 0.0;
-      Value := 0.0;
+      Value := (0.0, 0.0, 0.0, 0.0);
       if R.N = 0 then
          return False;
       end if;
       T := R.X (R.N);
       Value := R.V (R.N);
       return True;
+   end Latest_Q;
+
+   function Next (S : in out Stream_In; T, Value : out Long_Float) return Boolean is
+      Q : Quaternion;
+      Got : constant Boolean := Next_Q (S, 0, T, Q);
+   begin
+      Value := Q.W;
+      return Got;
+   end Next;
+
+   function Next (S : in out Stream_In; T : out Long_Float; Value : out Complex) return Boolean is
+      Q : Quaternion;
+      Got : constant Boolean := Next_Q (S, 1, T, Q);
+   begin
+      Value := (Q.W, Q.X);
+      return Got;
+   end Next;
+
+   function Next (S : in out Stream_In; T : out Long_Float; Value : out Quaternion) return Boolean is
+   begin
+      return Next_Q (S, 2, T, Value);
+   end Next;
+
+   function Latest (S : Stream_In; T, Value : out Long_Float) return Boolean is
+      Q : Quaternion;
+      Got : constant Boolean := Latest_Q (S, 0, T, Q);
+   begin
+      Value := Q.W;
+      return Got;
+   end Latest;
+
+   function Latest (S : Stream_In; T : out Long_Float; Value : out Complex) return Boolean is
+      Q : Quaternion;
+      Got : constant Boolean := Latest_Q (S, 1, T, Q);
+   begin
+      Value := (Q.W, Q.X);
+      return Got;
+   end Latest;
+
+   function Latest (S : Stream_In; T : out Long_Float; Value : out Quaternion) return Boolean is
+   begin
+      return Latest_Q (S, 2, T, Value);
    end Latest;
 
    function Ended (S : Stream_In) return Boolean is
    begin
-      return Read_Stream (To_String (S.Path)).Done;
+      return Read_Stream (To_String (S.Path), 2).Done;
    end Ended;
 
 end Signet;
 '''
 _F90_HELPER = r'''! signet.f90:  SIGNALS FOR FORTRAN MODULES (Fortran 2008, standard library only)
 ! AUTHOR:      DANIEL DESAI
-! UPDATED:     2026-11-17
-! VERSION:     0.7.0
+! UPDATED:     2026-12-23
+! VERSION:     0.8.1
 !
 ! Built into signet.py: Signet and Starfire compile a module with this on the search path, so a module
 ! just says "use signet". Inputs: call signet_get("voltage", v). Outputs: call signet_put("power", p, "float").
@@ -8433,6 +9292,7 @@ module signet
   implicit none
   private
   public :: signet_has, signet_get, signet_put, signet_text, signet_series, signet_cseries, signet_quaternion, signet_qseries
+  public :: signet_vseries, signet_cvseries, signet_qvseries
   public :: signet_stream, signet_stream_open, signet_stream_write
   public :: signet_stream_in, signet_get_stream, signet_stream_next, signet_stream_latest, signet_stream_ended
 
@@ -8456,16 +9316,34 @@ module signet
     real(8), allocatable :: x(:)
     type(signet_quaternion), allocatable :: values(:)
   end type
-  ! An output stream: call signet_stream_open(s, 'volts'), then call signet_stream_write(s, t, v) with a real(8)
-  ! or complex(8) v. Its .sig keeps the last window samples (1024 unless given), rewritten whole at each write.
+  ! A series of vectors, each the same length: values(:, i) is sample i
+  type :: signet_vseries
+    character(:), allocatable :: domain
+    real(8), allocatable :: x(:), values(:, :)
+  end type
+  type :: signet_cvseries
+    character(:), allocatable :: domain
+    real(8), allocatable :: x(:)
+    complex(8), allocatable :: values(:, :)
+  end type
+  type :: signet_qvseries
+    character(:), allocatable :: domain
+    real(8), allocatable :: x(:)
+    type(signet_quaternion), allocatable :: values(:, :)
+  end type
+  ! An output stream: call signet_stream_open(s, 'volts'), then call signet_stream_write(s, t, v) with a real(8),
+  ! complex(8) or type(signet_quaternion) v. Its .sig keeps the last window samples (1024 unless given), rewritten
+  ! whole at each write.
   type :: signet_stream
     character(:), allocatable :: name, domain
     integer :: window = 1024, count = 0
     real(8), allocatable :: x(:), values(:)
     complex(8), allocatable :: cvalues(:)
+    type(signet_quaternion), allocatable :: qvalues(:)
   end type
-  ! A real stream input: call signet_get_stream('volts', s), then do while (signet_stream_next(s, t, v)) ... end do
-  ! follows it sample by sample until its module ends. signet_stream_latest(s, t, v) is .false. before the first
+  ! A stream input: call signet_get_stream('volts', s), then do while (signet_stream_next(s, t, v)) ... end do
+  ! follows it sample by sample until its module ends; v is real(8), complex(8) or type(signet_quaternion), and
+  ! reads any stream of that kind or a simpler one. signet_stream_latest(s, t, v) is .false. before the first
   ! sample; signet_stream_ended(s) is .true. once its module has ended.
   type :: signet_stream_in
     character(:), allocatable :: path
@@ -8481,7 +9359,7 @@ module signet
   interface signet_get
     module procedure get_real, get_int4, get_int8, get_logical, get_text, get_complex
     module procedure get_reals, get_ints4, get_ints8, get_texts, get_complexes, get_series, get_cseries
-    module procedure get_quaternion, get_quaternions, get_qseries
+    module procedure get_quaternion, get_quaternions, get_qseries, get_vseries, get_cvseries, get_qvseries
   end interface
   interface signet_put
     module procedure put_real, put_real4, put_int4, put_int8, put_logical, put_text, put_complex
@@ -8490,7 +9368,13 @@ module signet
   end interface
 
   interface signet_stream_write
-    module procedure stream_write_real, stream_write_complex
+    module procedure stream_write_real, stream_write_complex, stream_write_quaternion
+  end interface
+  interface signet_stream_next
+    module procedure stream_next_real, stream_next_complex, stream_next_quaternion
+  end interface
+  interface signet_stream_latest
+    module procedure stream_latest_real, stream_latest_complex, stream_latest_quaternion
   end interface
 
   interface
@@ -8921,6 +9805,70 @@ contains
     end do
   end subroutine
 
+  ! A series of vectors: xv, xvc, xvq (domain, n, m, x..., then n vectors of m values, w numbers each)
+  subroutine vseries_head(name, shape, want, w, t, n, m)
+    character(*), intent(in) :: name, shape, want
+    integer, intent(in) :: w
+    type(signet_text), allocatable, intent(out) :: t(:)
+    integer, intent(out) :: n, m
+    type(rec) :: r
+    r = find(name, shape, want)
+    t = tokens(r%data)
+    n = int(whole(t(2)%s))
+    m = int(whole(t(3)%s))
+    if (size(t) < 3 + n + n * m * w) call fail('input ' // name // ' is cut short')
+  end subroutine
+
+  subroutine get_vseries(name, s)
+    character(*), intent(in) :: name
+    type(signet_vseries), intent(out) :: s
+    type(signet_text), allocatable :: t(:)
+    integer :: i, k, n, m
+    call vseries_head(name, 'xv', 'a series of real vectors', 1, t, n, m)
+    s%domain = t(1)%s
+    allocate (s%x(n), s%values(m, n))
+    do i = 1, n
+      s%x(i) = num(t(3 + i)%s)
+      do k = 1, m
+        s%values(k, i) = num(t(3 + n + m * (i - 1) + k)%s)
+      end do
+    end do
+  end subroutine
+
+  subroutine get_cvseries(name, s)
+    character(*), intent(in) :: name
+    type(signet_cvseries), intent(out) :: s
+    type(signet_text), allocatable :: t(:)
+    integer :: i, k, n, m, j
+    call vseries_head(name, 'xvc', 'a series of complex vectors', 2, t, n, m)
+    s%domain = t(1)%s
+    allocate (s%x(n), s%values(m, n))
+    do i = 1, n
+      s%x(i) = num(t(3 + i)%s)
+      do k = 1, m
+        j = 3 + n + 2 * (m * (i - 1) + k - 1)
+        s%values(k, i) = cmplx(num(t(j + 1)%s), num(t(j + 2)%s), kind=8)
+      end do
+    end do
+  end subroutine
+
+  subroutine get_qvseries(name, s)
+    character(*), intent(in) :: name
+    type(signet_qvseries), intent(out) :: s
+    type(signet_text), allocatable :: t(:)
+    integer :: i, k, n, m, j
+    call vseries_head(name, 'xvq', 'a series of quaternion vectors', 4, t, n, m)
+    s%domain = t(1)%s
+    allocate (s%x(n), s%values(m, n))
+    do i = 1, n
+      s%x(i) = num(t(3 + i)%s)
+      do k = 1, m
+        j = 3 + n + 4 * (m * (i - 1) + k - 1)
+        s%values(k, i) = signet_quaternion(num(t(j + 1)%s), num(t(j + 2)%s), num(t(j + 3)%s), num(t(j + 4)%s))
+      end do
+    end do
+  end subroutine
+
   ! ---- outputs: JSON text ----
 
   function jquats(v) result(s)
@@ -9250,7 +10198,7 @@ contains
     if (present(domain)) s%domain = domain
     if (present(window)) s%window = window
     if (s%window < 1) call fail("a stream's window must be above 0")
-    allocate (s%x(s%window), s%values(s%window), s%cvalues(s%window))
+    allocate (s%x(s%window), s%values(s%window), s%cvalues(s%window), s%qvalues(s%window))
   end subroutine
 
   function inum(n) result(s)
@@ -9271,6 +10219,7 @@ contains
       s%x(1:s%window - 1) = s%x(2:s%window)
       s%values(1:s%window - 1) = s%values(2:s%window)
       s%cvalues(1:s%window - 1) = s%cvalues(2:s%window)
+      s%qvalues(1:s%window - 1) = s%qvalues(2:s%window)
     end if
     n = min(s%count, s%window)
     s%x(n) = t
@@ -9302,6 +10251,16 @@ contains
     n = stream_slot(s, t)
     s%cvalues(n) = v
     call emit(s%name, stream_json(s, n, jcomplexes(s%cvalues(1:n))), 'stream::' // s%domain // '::complex')
+  end subroutine
+
+  subroutine stream_write_quaternion(s, t, v)
+    type(signet_stream), intent(inout) :: s
+    real(8), intent(in) :: t
+    type(signet_quaternion), intent(in) :: v
+    integer :: n
+    n = stream_slot(s, t)
+    s%qvalues(n) = v
+    call emit(s%name, stream_json(s, n, jquats(s%qvalues(1:n))), 'stream::' // s%domain // '::quaternion')
   end subroutine
 
   ! A stream's .sig, read without a JSON library
@@ -9342,6 +10301,7 @@ contains
     allocate (out(0))
     if (at == 0 .or. at > len(s)) return
     if (s(at:at) /= '[') return
+    if (index(s(at:), ']') == 0) return
     stop = at + index(s(at:), ']') - 1
     if (len_trim(adjustl(s(at + 1:stop - 1))) == 0) return
     n = 1
@@ -9366,33 +10326,64 @@ contains
     end do
   end subroutine
 
-  subroutine read_stream(path, x, v, count, ended)
+  ! rank: 0 real, 1 complex, 2 quaternion; each sample comes back as a quaternion (a complex one as w + xi)
+  subroutine read_stream(path, rank, x, v, count, ended)
     character(*), intent(in) :: path
-    real(8), allocatable, intent(out) :: x(:), v(:)
+    integer, intent(in) :: rank
+    real(8), allocatable, intent(out) :: x(:)
+    type(signet_quaternion), allocatable, intent(out) :: v(:)
     integer(8), intent(out) :: count
     logical, intent(out) :: ended
     character(:), allocatable :: s
-    integer :: u, ios, vi, ci, ei, last
+    character(2), parameter :: parts(6) = ['re', 'im', 'w ', 'x ', 'y ', 'z ']
+    real(8), allocatable :: p(:)
+    integer :: u, ios, vi, ci, ei, last, has, k, first, np
     s = ''
     open (newunit=u, file=path, status='old', action='read', iostat=ios)
     if (ios == 0) then
       call read_line(u, s, ios)
       close (u)
     end if
+    allocate (v(0))
     vi = key_at(s, 'values')
+    has = 0
     if (vi > 0) then
-      if (s(vi:vi) == '{') call fail(path // ' is a complex stream: read it in Python or Julia')
+      if (s(vi:min(vi + 1, len(s))) == '[[' .or. s(vi:min(vi + 1, len(s))) == '[{') &
+        call fail(path // ' holds vector or array samples: read it in C++, Python or Julia')
+      if (s(vi:vi) == '{') has = merge(2, 1, key_at(s(vi:), 'w') > 0)
     end if
+    if (has == 2 .and. rank < 2) call fail(path // ' is a quaternion stream: read it into a type(signet_quaternion)')
+    if (has == 1 .and. rank < 1) call fail(path // ' is a complex stream: read it into a complex(8)')
     call numbers(s, key_at(s, 'x'), x)
-    call numbers(s, vi, v)
     count = size(x)
     ended = .false.
-    if (size(x) /= size(v)) then               ! caught between writes: try again
-      deallocate (x, v)
-      allocate (x(0), v(0))
-      count = 0
-      return
-    end if
+    deallocate (v)
+    allocate (v(size(x)))
+    first = merge(3, 1, has == 2)
+    np = merge(1, merge(2, 4, has == 1), has == 0)
+    do k = 1, np
+      if (has == 0) then
+        call numbers(s, vi, p)
+      else
+        call numbers(s(vi:), key_at(s(vi:), trim(parts(first + k - 1))), p)
+      end if
+      if (size(p) /= size(x)) then              ! caught between writes: try again
+        deallocate (x, v)
+        allocate (x(0), v(0))
+        count = 0
+        return
+      end if
+      select case (k)
+      case (1)
+        v%w = p
+      case (2)
+        v%x = p
+      case (3)
+        v%y = p
+      case (4)
+        v%z = p
+      end select
+    end do
     ci = key_at(s, 'count')
     if (ci > 0) then
       last = ci
@@ -9418,22 +10409,25 @@ contains
     s%seen = 0
   end subroutine
 
-  logical function signet_stream_next(s, t, v) result(got)
+  logical function stream_next(s, rank, t, q) result(got)
     type(signet_stream_in), intent(inout) :: s
-    real(8), intent(out) :: t, v
-    real(8), allocatable :: x(:), y(:)
+    integer, intent(in) :: rank
+    real(8), intent(out) :: t
+    type(signet_quaternion), intent(out) :: q
+    real(8), allocatable :: x(:)
+    type(signet_quaternion), allocatable :: y(:)
     integer(8) :: count, behind
     logical :: ended
     integer :: i, rc
     t = 0
-    v = 0
+    q = signet_quaternion()
     do
-      call read_stream(s%path, x, y, count, ended)
+      call read_stream(s%path, rank, x, y, count, ended)
       if (count > s%seen .and. size(x) > 0) then
         behind = min(count - s%seen, int(size(x), 8))
         i = size(x) - int(behind) + 1
         t = x(i)
-        v = y(i)
+        q = y(i)
         s%seen = count - behind + 1
         got = .true.
         return
@@ -9446,27 +10440,74 @@ contains
     end do
   end function
 
-  logical function signet_stream_latest(s, t, v) result(got)
+  logical function stream_latest(s, rank, t, q) result(got)
     type(signet_stream_in), intent(in) :: s
-    real(8), intent(out) :: t, v
-    real(8), allocatable :: x(:), y(:)
+    integer, intent(in) :: rank
+    real(8), intent(out) :: t
+    type(signet_quaternion), intent(out) :: q
+    real(8), allocatable :: x(:)
+    type(signet_quaternion), allocatable :: y(:)
     integer(8) :: count
     logical :: ended
     t = 0
-    v = 0
-    call read_stream(s%path, x, y, count, ended)
+    q = signet_quaternion()
+    call read_stream(s%path, rank, x, y, count, ended)
     got = size(x) > 0
     if (got) then
       t = x(size(x))
-      v = y(size(y))
+      q = y(size(y))
     end if
+  end function
+
+  logical function stream_next_real(s, t, v) result(got)
+    type(signet_stream_in), intent(inout) :: s
+    real(8), intent(out) :: t, v
+    type(signet_quaternion) :: q
+    got = stream_next(s, 0, t, q)
+    v = q%w
+  end function
+  logical function stream_next_complex(s, t, v) result(got)
+    type(signet_stream_in), intent(inout) :: s
+    real(8), intent(out) :: t
+    complex(8), intent(out) :: v
+    type(signet_quaternion) :: q
+    got = stream_next(s, 1, t, q)
+    v = cmplx(q%w, q%x, kind=8)
+  end function
+  logical function stream_next_quaternion(s, t, v) result(got)
+    type(signet_stream_in), intent(inout) :: s
+    real(8), intent(out) :: t
+    type(signet_quaternion), intent(out) :: v
+    got = stream_next(s, 2, t, v)
+  end function
+  logical function stream_latest_real(s, t, v) result(got)
+    type(signet_stream_in), intent(in) :: s
+    real(8), intent(out) :: t, v
+    type(signet_quaternion) :: q
+    got = stream_latest(s, 0, t, q)
+    v = q%w
+  end function
+  logical function stream_latest_complex(s, t, v) result(got)
+    type(signet_stream_in), intent(in) :: s
+    real(8), intent(out) :: t
+    complex(8), intent(out) :: v
+    type(signet_quaternion) :: q
+    got = stream_latest(s, 1, t, q)
+    v = cmplx(q%w, q%x, kind=8)
+  end function
+  logical function stream_latest_quaternion(s, t, v) result(got)
+    type(signet_stream_in), intent(in) :: s
+    real(8), intent(out) :: t
+    type(signet_quaternion), intent(out) :: v
+    got = stream_latest(s, 2, t, v)
   end function
 
   logical function signet_stream_ended(s)
     type(signet_stream_in), intent(in) :: s
-    real(8), allocatable :: x(:), y(:)
+    real(8), allocatable :: x(:)
+    type(signet_quaternion), allocatable :: y(:)
     integer(8) :: count
-    call read_stream(s%path, x, y, count, signet_stream_ended)
+    call read_stream(s%path, 2, x, y, count, signet_stream_ended)
   end function
 
 end module signet
@@ -9514,7 +10555,7 @@ signet_get() {           # signet_get NAME: one value per line
 
 _signet_path() {         # <prefix>-<module>.<port>.sig, or <module>.<port>.sig without a prefix
   [ -n "${SIGNET_MODULE:-}" ] || { echo "signet: SIGNET_MODULE is not set (run from Signet or Starfire)" >&2; return 2; }
-  case "$1" in ''|[0-9]*|*[!A-Za-z0-9_]*|write|series|stream) echo "signet: '$1' can't be a port name" >&2; return 2 ;; esac
+  case "$1" in ''|[0-9]*|*[!A-Za-z0-9_]*|write|series|stream|status|tessar|matrix|tensor|bridge) echo "signet: '$1' can't be a port name" >&2; return 2 ;; esac
   if [ -n "${SIGNET_PREFIX:-}" ]; then echo "${SIGNET_PREFIX}-${SIGNET_MODULE}.$1.sig"; else echo "${SIGNET_MODULE}.$1.sig"; fi
 }
 
@@ -9680,8 +10721,8 @@ signet_stream_follow() { # signet_stream_follow NAME: prints "t value" for each 
 
 _C_HELPER = r'''// signet.h:    SIGNALS FOR C MODULES (C11, standard library only)
 // AUTHOR:      DANIEL DESAI
-// UPDATED:     2026-11-17
-// VERSION:     0.7.0
+// UPDATED:     2026-12-23
+// VERSION:     0.8.1
 //
 // Built into signet.py: Signet and Starfire put this on the include path, so a module
 // just says #include <signet.h>. Inputs: signet_get_double("voltage").
@@ -9716,6 +10757,10 @@ typedef struct { const char *domain; size_t n; double *x; signet_complex *values
 typedef struct { double w, x, y, z; } signet_quaternion;
 typedef struct { size_t n; signet_quaternion *v; } signet_quaternions;
 typedef struct { const char *domain; size_t n; double *x; signet_quaternion *values; } signet_qseries;
+// A series of vectors, each m long: sample i's element k is values[i * m + k]
+typedef struct { const char *domain; size_t n, m; double *x; double *values; } signet_vseries;
+typedef struct { const char *domain; size_t n, m; double *x; signet_complex *values; } signet_cvseries;
+typedef struct { const char *domain; size_t n, m; double *x; signet_quaternion *values; } signet_qvseries;
 
 // Errors: one message, then exit code 2
 SIGNET_API void signet_fail(const char *fmt, ...) {
@@ -9982,6 +11027,51 @@ SIGNET_API signet_qseries signet_get_qseries(const char *name) {
     return s;
 }
 
+// A series of vectors: xv, xvc, xvq (domain, n, m, x..., then n vectors of m values); w numbers per value
+static inline size_t signet__vseries(const char *name, const signet__rec *r, const char *shape, const char *want, size_t w,
+                                     size_t *m, double **x) {
+    signet__need(name, r, shape, want);
+    size_t k = strtoul(signet__tok(name, r, 1), NULL, 10);
+    *m = strtoul(signet__tok(name, r, 2), NULL, 10);
+    signet__tok(name, r, 2 + k + k * *m * w);
+    *x = (double *)signet__alloc((k ? k : 1) * sizeof(double));
+    for (size_t i = 0; i < k; i++) (*x)[i] = signet__num(r->tok[3 + i]);
+    return k;
+}
+
+SIGNET_API signet_vseries signet_get_vseries(const char *name) {
+    const signet__rec *r = signet__get(name);
+    signet_vseries s = {0};
+    s.n = signet__vseries(name, r, "xv", "a series of real vectors", 1, &s.m, &s.x);
+    s.domain = signet__unescape(r->tok[0]);
+    s.values = (double *)signet__alloc((s.n * s.m + 1) * sizeof(double));
+    for (size_t i = 0; i < s.n * s.m; i++) s.values[i] = signet__num(r->tok[3 + s.n + i]);
+    return s;
+}
+
+SIGNET_API signet_cvseries signet_get_cvseries(const char *name) {
+    const signet__rec *r = signet__get(name);
+    signet_cvseries s = {0};
+    s.n = signet__vseries(name, r, "xvc", "a series of complex vectors", 2, &s.m, &s.x);
+    s.domain = signet__unescape(r->tok[0]);
+    s.values = (signet_complex *)signet__alloc((s.n * s.m + 1) * sizeof(signet_complex));
+    for (size_t i = 0; i < s.n * s.m; i++) {
+        s.values[i].re = signet__num(r->tok[3 + s.n + 2 * i]);
+        s.values[i].im = signet__num(r->tok[4 + s.n + 2 * i]);
+    }
+    return s;
+}
+
+SIGNET_API signet_qvseries signet_get_qvseries(const char *name) {
+    const signet__rec *r = signet__get(name);
+    signet_qvseries s = {0};
+    s.n = signet__vseries(name, r, "xvq", "a series of quaternion vectors", 4, &s.m, &s.x);
+    s.domain = signet__unescape(r->tok[0]);
+    s.values = (signet_quaternion *)signet__alloc((s.n * s.m + 1) * sizeof(signet_quaternion));
+    for (size_t i = 0; i < s.n * s.m; i++) s.values[i] = signet__quat(name, r, 3 + s.n + 4 * i);
+    return s;
+}
+
 SIGNET_API signet_cseries signet_get_cseries(const char *name) {
     const signet__rec *r = signet__get(name);
     signet__need(name, r, "xc", "a complex series");
@@ -10233,40 +11323,45 @@ SIGNET_API void signet_put_cseries(const char *name, signet_cseries s, const cha
 
 // An output stream: signet_stream *s = signet_stream_open("volts", "time", 1024); signet_stream_write(s, t, v).
 // Its .sig keeps the last `window` samples (1024 if 0), rewritten whole at each write.
-// signet_cstream_open and signet_cstream_write take complex values.
+// signet_cstream_open and signet_cstream_write take complex values, signet_qstream_open and signet_qstream_write
+// quaternions.
 typedef struct {
     char *name, *domain;
-    bool complex;
+    int kind;                   // 0 float, 1 complex, 2 quaternion
     size_t window, len, count;
     double *x;
-    signet_complex *v;
+    signet_quaternion *v;       // a complex value is w + xi
 } signet_stream;
 
-static inline signet_stream *signet__stream_open(const char *name, const char *domain, size_t window, bool complex) {
+static inline signet_stream *signet__stream_open(const char *name, const char *domain, size_t window, int kind) {
     signet_stream *s = (signet_stream *)signet__alloc(sizeof *s);
     s->name = signet__dup(name, strlen(name));
     domain = domain && *domain ? domain : "time";
     s->domain = signet__dup(domain, strlen(domain));
-    s->complex = complex;
+    s->kind = kind;
     s->window = window ? window : 1024;
     s->x = (double *)signet__alloc(s->window * sizeof(double));
-    s->v = (signet_complex *)signet__alloc(s->window * sizeof(signet_complex));
+    s->v = (signet_quaternion *)signet__alloc(s->window * sizeof(signet_quaternion));
     return s;
 }
 
 SIGNET_API signet_stream *signet_stream_open(const char *name, const char *domain, size_t window) {
-    return signet__stream_open(name, domain, window, false);
+    return signet__stream_open(name, domain, window, 0);
 }
 
 SIGNET_API signet_stream *signet_cstream_open(const char *name, const char *domain, size_t window) {
-    return signet__stream_open(name, domain, window, true);
+    return signet__stream_open(name, domain, window, 1);
 }
 
-static inline void signet__stream_write(signet_stream *s, double t, signet_complex v) {
+SIGNET_API signet_stream *signet_qstream_open(const char *name, const char *domain, size_t window) {
+    return signet__stream_open(name, domain, window, 2);
+}
+
+static inline void signet__stream_write(signet_stream *s, double t, signet_quaternion v) {
     if (!isfinite(t)) signet_fail("a stream's t must be a finite number");
     if (s->len == s->window) {
         memmove(s->x, s->x + 1, (s->len - 1) * sizeof(double));
-        memmove(s->v, s->v + 1, (s->len - 1) * sizeof(signet_complex));
+        memmove(s->v, s->v + 1, (s->len - 1) * sizeof(signet_quaternion));
         s->len--;
     }
     s->x[s->len] = t;
@@ -10278,29 +11373,39 @@ static inline void signet__stream_write(signet_stream *s, double t, signet_compl
     signet__puts(&b, ",\"x\":");
     signet__jnums(&b, s->x, s->len);
     signet__puts(&b, ",\"values\":");
-    if (s->complex) {
-        signet__jcomplexes(&b, s->v, s->len);
+    if (s->kind == 2) {
+        signet__jquats(&b, s->v, s->len);
+    } else if (s->kind == 1) {
+        signet__puts(&b, "{\"re\":[");
+        for (size_t i = 0; i < s->len; i++) { if (i) signet__puts(&b, ","); signet__jnum(&b, s->v[i].w); }
+        signet__puts(&b, "],\"im\":[");
+        for (size_t i = 0; i < s->len; i++) { if (i) signet__puts(&b, ","); signet__jnum(&b, s->v[i].x); }
+        signet__puts(&b, "]}");
     } else {
         signet__puts(&b, "[");
-        for (size_t i = 0; i < s->len; i++) { if (i) signet__puts(&b, ","); signet__jnum(&b, s->v[i].re); }
+        for (size_t i = 0; i < s->len; i++) { if (i) signet__puts(&b, ","); signet__jnum(&b, s->v[i].w); }
         signet__puts(&b, "]");
     }
     char t2[96];
     snprintf(t2, sizeof t2, ",\"window\":%zu,\"count\":%zu,\"ended\":false}", s->window, s->count);
     signet__puts(&b, t2);
     char type[160];
-    snprintf(type, sizeof type, "stream::%s::%s", s->domain, s->complex ? "complex" : "float");
+    snprintf(type, sizeof type, "stream::%s::%s", s->domain, s->kind == 2 ? "quaternion" : s->kind == 1 ? "complex" : "float");
     signet__emit(s->name, &b, type);
 }
 
 SIGNET_API void signet_stream_write(signet_stream *s, double t, double v) {
-    signet_complex z = {v, 0.0};
-    signet__stream_write(s, t, z);
+    signet_quaternion q = {v, 0.0, 0.0, 0.0};
+    signet__stream_write(s, t, q);
 }
-SIGNET_API void signet_cstream_write(signet_stream *s, double t, signet_complex v) { signet__stream_write(s, t, v); }
+SIGNET_API void signet_cstream_write(signet_stream *s, double t, signet_complex v) {
+    signet_quaternion q = {v.re, v.im, 0.0, 0.0};
+    signet__stream_write(s, t, q);
+}
+SIGNET_API void signet_qstream_write(signet_stream *s, double t, signet_quaternion v) { signet__stream_write(s, t, v); }
 
 // A stream's .sig, read without a JSON library: the window's x and values, count and ended
-typedef struct { size_t n; double *x, *v; long long count; bool ended; } signet__sread;
+typedef struct { size_t n; double *x; signet_quaternion *v; long long count; bool ended; } signet__sread;
 
 static inline const char *signet__key(const char *s, const char *k) {
     char q[32];
@@ -10338,7 +11443,8 @@ static inline size_t signet__numbers(const char *i, double **out) {
     return n;
 }
 
-static inline signet__sread signet__read_stream(const char *path) {
+// kind: 0 real, 1 complex, 2 quaternion; a sample is kept as a quaternion (a complex one as w + xi)
+static inline signet__sread signet__read_stream(const char *path, int kind) {
     signet__sread r = {0};
     FILE *f = fopen(path, "rb");
     if (!f) return r;
@@ -10348,13 +11454,32 @@ static inline signet__sread signet__read_stream(const char *path) {
     fclose(f);
     if (!b.s) return r;
     const char *vi = signet__key(b.s, "values");
-    if (vi && *vi == '{') signet_fail("%s is a complex stream: read it in Python or Julia", path);
-    double *x, *v;
-    size_t nx = signet__numbers(signet__key(b.s, "x"), &x), nv = signet__numbers(vi, &v);
-    if (nx != nv) { free(x); free(v); free(b.s); return r; }      // caught between writes: try again
+    if (vi && (!strncmp(vi, "[[", 2) || !strncmp(vi, "[{", 2)))
+        signet_fail("%s holds vector or array samples: read it in C++, Python or Julia", path);
+    int has = vi && *vi == '{' ? (signet__key(vi, "w") ? 2 : 1) : 0;
+    if (has > kind)
+        signet_fail("%s is a %s stream: read it with signet_%sstream_next", path, has == 2 ? "quaternion" : "complex", has == 2 ? "q" : "c");
+    static const char *parts[2][4] = {{"re", "im", NULL, NULL}, {"w", "x", "y", "z"}};
+    double *x, *v[4] = {NULL, NULL, NULL, NULL};
+    size_t nx = signet__numbers(signet__key(b.s, "x"), &x), ok = 1;
+    for (int k = 0; k < (has ? (has == 2 ? 4 : 2) : 1); k++)
+        ok = ok && (has ? signet__numbers(signet__key(vi, parts[has - 1][k]), &v[k]) : signet__numbers(vi, &v[k])) == nx;
+    if (!ok) {                                                  // caught between writes: try again
+        free(x);
+        for (int k = 0; k < 4; k++) free(v[k]);
+        free(b.s);
+        return r;
+    }
     r.n = nx;
     r.x = x;
-    r.v = v;
+    r.v = (signet_quaternion *)signet__alloc((nx ? nx : 1) * sizeof(signet_quaternion));
+    for (size_t i = 0; i < nx; i++) {
+        double q[4] = {0, 0, 0, 0};
+        for (int k = 0; k < 4; k++) q[k] = v[k] ? v[k][i] : 0.0;
+        if (isnan(q[0]) && has < 2) q[1] = NAN;
+        r.v[i] = (signet_quaternion){q[0], q[1], q[2], q[3]};
+    }
+    for (int k = 0; k < 4; k++) free(v[k]);
     const char *c = signet__key(b.s, "count");
     r.count = c ? strtoll(c, NULL, 10) : (long long)nx;
     const char *e = signet__key(b.s, "ended");
@@ -10363,16 +11488,19 @@ static inline signet__sread signet__read_stream(const char *path) {
     return r;
 }
 
-// A real stream input: signet_stream_in *s = signet_get_stream("volts").
+// A stream input: signet_stream_in *s = signet_get_stream("volts").
 // while (signet_stream_next(s, &t, &v)) follows it sample by sample until its module ends;
 // signet_stream_latest(s, &t, &v) is the newest sample (false before the first);
-// signet_stream_ended(s) whether its module has ended.
+// signet_stream_ended(s) whether its module has ended. signet_cstream_next and signet_cstream_latest read a
+// complex stream (or a real one), signet_qstream_next and signet_qstream_latest a quaternion stream (or a real or
+// complex one).
 typedef struct {
     size_t npaths;
     char **paths;
     long long *seen;
     size_t qn, qhead;
-    double *qt, *qv;
+    double *qt;
+    signet_quaternion *qv;
 } signet_stream_in;
 
 SIGNET_API signet_stream_in *signet_get_stream(const char *name) {
@@ -10386,15 +11514,17 @@ SIGNET_API signet_stream_in *signet_get_stream(const char *name) {
     return s;
 }
 
+typedef struct { double t; signet_quaternion v; } signet__row;
+
 static inline int signet__by_t(const void *a, const void *b) {
-    double x = ((const double *)a)[0], y = ((const double *)b)[0];
+    double x = ((const signet__row *)a)->t, y = ((const signet__row *)b)->t;
     return (x > y) - (x < y);
 }
 
-SIGNET_API bool signet_stream_latest(const signet_stream_in *s, double *t, double *v) {
+static inline bool signet__stream_latest(const signet_stream_in *s, double *t, signet_quaternion *v, int kind) {
     bool any = false;
     for (size_t k = 0; k < s->npaths; k++) {
-        signet__sread r = signet__read_stream(s->paths[k]);
+        signet__sread r = signet__read_stream(s->paths[k], kind);
         for (size_t i = 0; i < r.n; i++)
             if (!any || r.x[i] >= *t) { *t = r.x[i]; *v = r.v[i]; any = true; }
         free(r.x);
@@ -10405,7 +11535,7 @@ SIGNET_API bool signet_stream_latest(const signet_stream_in *s, double *t, doubl
 
 SIGNET_API bool signet_stream_ended(const signet_stream_in *s) {
     for (size_t k = 0; k < s->npaths; k++) {
-        signet__sread r = signet__read_stream(s->paths[k]);
+        signet__sread r = signet__read_stream(s->paths[k], 2);
         free(r.x);
         free(r.v);
         if (!r.ended) return false;
@@ -10413,23 +11543,19 @@ SIGNET_API bool signet_stream_ended(const signet_stream_in *s) {
     return true;
 }
 
-SIGNET_API bool signet_stream_next(signet_stream_in *s, double *t, double *v) {
+static inline bool signet__stream_next(signet_stream_in *s, double *t, signet_quaternion *v, int kind) {
     while (s->qhead == s->qn) {
         bool done = true;
         size_t n = 0;
-        double *pairs = NULL;
+        signet__row *rows = NULL;
         for (size_t k = 0; k < s->npaths; k++) {
-            signet__sread r = signet__read_stream(s->paths[k]);
+            signet__sread r = signet__read_stream(s->paths[k], kind);
             long long fresh = r.count - s->seen[k];
             if (fresh > (long long)r.n) fresh = (long long)r.n;
             if (fresh > 0) {
-                pairs = (double *)realloc(pairs, (n + (size_t)fresh) * 2 * sizeof(double));
-                if (!pairs) signet_fail("out of memory");
-                for (size_t i = r.n - (size_t)fresh; i < r.n; i++) {
-                    pairs[2 * n] = r.x[i];
-                    pairs[2 * n + 1] = r.v[i];
-                    n++;
-                }
+                rows = (signet__row *)realloc(rows, (n + (size_t)fresh) * sizeof(signet__row));
+                if (!rows) signet_fail("out of memory");
+                for (size_t i = r.n - (size_t)fresh; i < r.n; i++) rows[n++] = (signet__row){r.x[i], r.v[i]};
             }
             if (r.count > s->seen[k]) s->seen[k] = r.count;
             done = done && r.ended;
@@ -10437,16 +11563,16 @@ SIGNET_API bool signet_stream_next(signet_stream_in *s, double *t, double *v) {
             free(r.v);
         }
         if (n) {
-            qsort(pairs, n, 2 * sizeof(double), signet__by_t);
+            qsort(rows, n, sizeof(signet__row), signet__by_t);
             free(s->qt);
             free(s->qv);
             s->qt = (double *)signet__alloc(n * sizeof(double));
-            s->qv = (double *)signet__alloc(n * sizeof(double));
-            for (size_t i = 0; i < n; i++) { s->qt[i] = pairs[2 * i]; s->qv[i] = pairs[2 * i + 1]; }
+            s->qv = (signet_quaternion *)signet__alloc(n * sizeof(signet_quaternion));
+            for (size_t i = 0; i < n; i++) { s->qt[i] = rows[i].t; s->qv[i] = rows[i].v; }
             s->qn = n;
             s->qhead = 0;
         }
-        free(pairs);
+        free(rows);
         if (!n) {
             if (done) return false;
             struct timespec ts = {0, 20000000};
@@ -10457,6 +11583,33 @@ SIGNET_API bool signet_stream_next(signet_stream_in *s, double *t, double *v) {
     *v = s->qv[s->qhead++];
     return true;
 }
+
+SIGNET_API bool signet_stream_latest(const signet_stream_in *s, double *t, double *v) {
+    signet_quaternion q;
+    bool got = signet__stream_latest(s, t, &q, 0);
+    if (got) *v = q.w;
+    return got;
+}
+SIGNET_API bool signet_cstream_latest(const signet_stream_in *s, double *t, signet_complex *v) {
+    signet_quaternion q;
+    bool got = signet__stream_latest(s, t, &q, 1);
+    if (got) *v = (signet_complex){q.w, q.x};
+    return got;
+}
+SIGNET_API bool signet_qstream_latest(const signet_stream_in *s, double *t, signet_quaternion *v) { return signet__stream_latest(s, t, v, 2); }
+SIGNET_API bool signet_stream_next(signet_stream_in *s, double *t, double *v) {
+    signet_quaternion q;
+    bool got = signet__stream_next(s, t, &q, 0);
+    if (got) *v = q.w;
+    return got;
+}
+SIGNET_API bool signet_cstream_next(signet_stream_in *s, double *t, signet_complex *v) {
+    signet_quaternion q;
+    bool got = signet__stream_next(s, t, &q, 1);
+    if (got) *v = (signet_complex){q.w, q.x};
+    return got;
+}
+SIGNET_API bool signet_qstream_next(signet_stream_in *s, double *t, signet_quaternion *v) { return signet__stream_next(s, t, v, 2); }
 
 #endif
 '''
@@ -10822,18 +11975,26 @@ PROC signet json quats = ([] SIGNETQUAT v) STRING:
       + ",""z"":" + signet json reals (qz) + "}"
    END;
 
+# A word for the shell: in single quotes, each ' written as '\'' #
+PROC signet shell quote = (STRING s) STRING:
+   BEGIN
+      STRING r := "'";
+      FOR i TO UPB s DO IF s[i] = "'" THEN r +:= "'\''" ELSE r +:= s[i] FI OD;
+      r + "'"
+   END;
+
 # <prefix>-<module>.<name>.sig, written whole and then renamed: a reader never sees half a file #
 PROC signet emit = (STRING name, value, type) VOID:
    BEGIN
       STRING prefix = signet env ("PREFIX"), module = signet env ("MODULE");
       IF module = "" THEN signet fail ("SIGNET_MODULE is not set (run from Signet or Starfire)") FI;
       STRING path = (prefix = "" | "" | prefix + "-") + module + "." + name + ".sig", tmp = path + ".tmp";
-      VOID (system ("rm -f '" + tmp + "'"));
+      VOID (system ("rm -f " + signet shell quote (tmp)));
       FILE f;
       IF establish (f, tmp, stand out channel) /= 0 THEN signet fail ("can't write " + tmp) FI;
       put (f, ("{""value"":" + value + ",""type"":" + signet json text (type) + "}", newline));
       close (f);
-      IF system ("mv -f '" + tmp + "' '" + path + "'") /= 0 THEN signet fail ("can't rename " + tmp) FI
+      IF system ("mv -f " + signet shell quote (tmp) + " " + signet shell quote (path)) /= 0 THEN signet fail ("can't rename " + tmp) FI
    END;
 
 PROC signet type = (STRING type, dflt) STRING: (type = "" | dflt | type);
@@ -11677,7 +12838,8 @@ def read_ports(text: str):
                     raise ValueError(f"default of {name}: {str(e).split(': ', 1)[-1]}")
                 if words == ["float"] and type(sv.value) is int:
                     sv = _SV(float(sv.value), "float", sv.source)
-                ports["default"][name] = {"value": sv.value, "type": sv.type or infer_type(sv.value), "source": sv.source}
+                typ = "::".join(words) if words and sv.value == [] else sv.type or infer_type(sv.value)      # [] takes its port's type
+                ports["default"][name] = {"value": sv.value, "type": typ, "source": sv.source}
     return ports
 
 
@@ -11830,6 +12992,8 @@ def _fits(src, dst) -> bool:
         return True
     if src[0] == dst[0] == "vector":
         return _fits(src[1:], dst[1:])
+    if dst[0] in _WORD_RANK:                     # matrix, tensor, tessar: one of its kind, or a vector (its rank checked at run time)
+        return src[0] in (dst[0], "vector")
     if dst[0] in _FITS and len(src) == 1 and (src[0] in _TYPE_WORDS or src[0] == "vector"):
         return src[0] in _FITS[dst[0]]
     if dst[0] in _TYPE_WORDS or src[0] in _TYPE_WORDS:
@@ -11890,11 +13054,11 @@ def check_wiring(code, ports=lambda m: None, is_file=lambda t: False) -> list:
                 m, p = parts
                 d = decl(m) or {}
                 if p in d.get("out", {}):
-                    errors.append(f"line {line}: {text} isn't a Signal; did you mean {text}.sig?")
+                    errors.append(f"line {line}: {text} isn't a Signal; write {text}! for {m}'s output")
                 elif (m, p) in targets or p in d.get("in", {}):
-                    errors.append(f"line {line}: {text} is an input of {m}, not a Signal: read {m}'s output as {m}.<output>.sig{outs(m)}")
+                    errors.append(f"line {line}: {text} is an input of {m}, not a Signal: read {m}'s output as {m}.<output>!{outs(m)}")
                 else:
-                    errors.append(f"line {line}: {text} isn't a Signal: write {text}.sig for {m}'s output {p}")
+                    errors.append(f"line {line}: {text} isn't a Signal: write {text}! for {m}'s output {p}")
             return None
         if len(parts) != 2:
             return None
@@ -12002,7 +13166,7 @@ def contract_errors(module: str, ports, inputs=None, written=None) -> list:
             if n is not None and n > ports.get("window", n):
                 errs.append(f"{module}.{port} holds at most {ports['window']} samples, got {n}")
         if missing:
-            errs.append(f"{module} needs input{'s' * (len(missing) > 1)} {', '.join(missing)}: nothing is connected")
+            errs.append(f"nothing is connected to {', '.join(f'{module}.{p}' for p in missing)}, which {module} needs")
         if extra:
             errs.append(f"{module} has no input{'s' * (len(extra) > 1)} {', '.join(extra)}")
     if written is not None:
@@ -12205,6 +13369,7 @@ const THEMES = {
   "B/W":  {paper: "#ffffff", ink: "#000000"},
   Retro:  {paper: "#0B0A0C", ink: "#FFB300"},
   NVIS:   {paper: "#0B0A0C", ink: "#39FF14"},
+  Tetra:  {paper: "#060B16", ink: "#FFB000", text: "#D6E4F0", many: ["#FFB000", "#20A1D8", "#02B7AA", "#FF00FF"]},  // amber leads, magenta last
   Garnet: {paper: "#0B0C10", ink: "#D92B52"},
 };
 const VOXELS = 20000;                    // most cells a cuboid draws
@@ -12244,7 +13409,9 @@ function seriesXY(v) {
 }
 // A grid's occupied cells, [[i, j, k, value]], the 4th axis of a tessar collapsed to its weighted mean coordinate.
 function cells(v, rank) {
-  const out = [], vals = v.values.re || v.values, ax = v.axes;
+  const out = [], re = v.values.re || v.values, im = v.values.im, ax = v.axes;
+  const mag = (r, q) => r === null ? null : q === undefined ? r : Math.hypot(r, q === null ? 0 : q);   // a complex cell's magnitude
+  const vals = im ? re.map((a, i) => a.map((b, j) => b.map((c, k) => rank === 3 ? mag(c, im[i][j][k]) : c.map((e, l) => mag(e, im[i][j][k][l]))))) : re;
   for (let i = 0; i < vals.length; i++) for (let j = 0; j < vals[i].length; j++) for (let k = 0; k < vals[i][j].length; k++) {
     const c = vals[i][j][k];
     if (rank === 3) { if (c !== null) out.push([i, j, k, c]); continue; }

@@ -2,8 +2,8 @@
 
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-30
-# VERSION:        5.1.9 (GARNET)
+# UPDATED:        2026-12-31
+# VERSION:        5.2.0 (GARNET)
 #
 
 """
@@ -551,7 +551,7 @@ def import_wiring(text: str, camp: dict, card_id: str = "") -> dict:
         m = mods[stem]
         first = next((ln.strip().lstrip("#").strip() for ln in m["box"] if ln.strip().startswith("#")), "")
         points.append(TestPoint(seq=seqs[stem], action=first.split(":")[0] or f"Run {stem}", parameters=[[p, ""] for p in m["params"]],
-                                signals="\n".join(m["box"]) + "\n" if m["box"] else "", module=files[stem]))
+                                signals="\n".join(m["box"]) + "\n" if m["box"] else "", module=files[stem], autorun=True))
     card = TestCard(id=cid, title="", author=c.test_lead or c.author, project=c.project,
                     quality_assurance=c.quality_assurance, points=points)
     with open(os.path.join(os.getcwd(), test_filename(cid)), "w", encoding="utf-8") as f:
@@ -1974,6 +1974,47 @@ def _interpreter(interp: str):
     return next((p for p in map(shutil.which, ("python", "py", "python3")) if p and "WindowsApps" not in p), None)
 
 
+# Hliuth modules: Signet builds .hl with hlc. Starfire doesn't ship hlc; it finds an installed one and puts its
+# folder on PATH for Signet: PATH first, then --hlc (or STARFIRE_HLC), then hlc beside Starfire or in the modules folder.
+HLC_MIN = (0, 1, 3)
+_HLC_SETTING = os.environ.get("STARFIRE_HLC", "")
+_HLC = {}                       # found once a session: {"path", "version"}
+
+
+def _find_hlc():
+    names = ("hlc.exe", "hlc.cmd", "hlc.bat") if _WINDOWS else ("hlc",)
+    beside = [os.path.join(d, n) for d in (_program_dir(), _modules_dir()) for n in names]
+    for c in [shutil.which("hlc"), _HLC_SETTING] + beside:
+        if c and os.path.isfile(c) and (_WINDOWS or os.access(c, os.X_OK)):
+            return os.path.abspath(c)
+    return None
+
+
+def hlc_error(name: str) -> str:
+    """Empty if a good enough hlc is installed (its folder then on PATH), else one line saying what's missing."""
+    if not _HLC:
+        path, ver = _find_hlc(), None
+        if path:
+            try:
+                out = subprocess.run([path, "--version"], capture_output=True, text=True, timeout=30)
+                m = re.search(r"(\d+)\.(\d+)\.(\d+)", out.stdout + out.stderr)
+                ver = tuple(int(x) for x in m.groups()) if m else None
+            except (OSError, subprocess.SubprocessError):
+                ver = None
+            folder = os.path.dirname(path)
+            if folder not in os.environ.get("PATH", "").split(os.pathsep):
+                os.environ["PATH"] = folder + os.pathsep + os.environ.get("PATH", "")
+        _HLC.update(path=path, version=ver)
+    want = ".".join(map(str, HLC_MIN))
+    if not _HLC["path"]:
+        return f"{name} needs Hliuth hlc {want} or later on PATH (not found)"
+    if not _HLC["version"]:
+        return f"{name} needs Hliuth hlc {want} or later on PATH ({_HLC['path']} gives no version)"
+    if _HLC["version"] < HLC_MIN:
+        return f"{name} needs Hliuth hlc {want} or later on PATH (found {'.'.join(map(str, _HLC['version']))})"
+    return ""
+
+
 def list_modules() -> list:
     """Names of runnable files in dist/: regular, not hidden, not Starfire's
     own, and either an interpreted type (.py, .sh, .jl, .a68, .signet, .sg), a source Signet builds
@@ -2594,8 +2635,8 @@ def system_graph(card: dict, campaign_id: str, live) -> dict:
             "boxes": list(boxes.values()), "lines": lines, "errors": errors}
 
 
-def sb_id(card_id: str, pts) -> str:
-    return "SB-" + sy_id(card_id)[3:] + ":" + ",".join(pts)
+def sb_id(card_id: str) -> str:
+    return "SB-" + sy_id(card_id)[3:]          # its points go beside it: SB-001 | TC-001 [10, 20, 30]
 
 
 def subsystem_graph(g: dict, pts) -> dict:
@@ -2626,7 +2667,7 @@ def subsystem_graph(g: dict, pts) -> dict:
     keep = {i for i, p in at.items() if p in near}
     keep |= {i for i, to in into.items() if to in keep}
     errors = [e for e in g["errors"] if (m := re.match(r"point (\d+)\b", e)) is None or m.group(1) in near]
-    return dict(g, system=sb_id(g["card"], pts), parent=g["system"], points=pts, errors=errors,
+    return dict(g, system=sb_id(g["card"]), parent=g["system"], points=pts, errors=errors,
                 boxes=[b for b in g["boxes"] if b["id"] in keep],
                 lines=[ln for ln in g["lines"] if ln["from"] in keep and ln["to"] in keep])
 
@@ -3207,6 +3248,8 @@ def run_module(name: str, card_id: str = "", point_seq: str = "", campaign_id: s
             argv = [found, "--quiet", signet.a68_source(argv[0]) if signet else argv[0]]
         else:
             argv.insert(0, found)
+    if name.lower().endswith(".hl") and hlc_error(name):
+        return {"status": "failed", "error": hlc_error(name), "output": "", "files": []}
     argv += extra
     stem = os.path.splitext(name)[0]
     if str(signals or "").strip() and not signet:
@@ -4420,9 +4463,11 @@ def main() -> int:
     p.add_argument("--import-sg", metavar="SCRIPT", help="write a card from a .sg wiring script here, then exit")
     p.add_argument("--id", help="with --import-sg: the card's id (default: the next free TC-nnn)")
     p.add_argument("--camp", help="with --import-sg: a .camp file to add the card, its modules and live outputs to")
+    p.add_argument("--hlc", metavar="PATH", help="hlc for .hl modules, if it isn't on PATH")
     args = p.parse_args()
-    global _GARNET
+    global _GARNET, _HLC_SETTING
     _GARNET = args.garnet
+    _HLC_SETTING = args.hlc or _HLC_SETTING
     if args.import_sg:
         return _import_sg(args.import_sg, args.id, args.camp)
 

@@ -1,0 +1,2 @@
+>> signet: in> float::x, float::y out>
+msg y = x + 1

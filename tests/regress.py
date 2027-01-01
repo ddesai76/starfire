@@ -2,8 +2,8 @@
 
 # regress.py:     STARFIRE REGRESSION SUITE (LINUX AND WINDOWS, SOURCE OR BINARY)
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-30
-# VERSION:        5.1.9 (GARNET)
+# UPDATED:        2027-01-01
+# VERSION:        5.2.0 (GARNET)
 #
 
 """
@@ -119,9 +119,9 @@ def free_port():
 class Starfire:
     """One running copy, in folder cwd."""
 
-    def __init__(self, cmd, cwd, port=None):
+    def __init__(self, cmd, cwd, port=None, env=None):
         self.cmd, self.cwd, self.port = cmd, cwd, port or free_port()
-        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+        env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")} | (env or {})
         env["STARFIRE_MODULE_TIMEOUT"] = str(TIMEOUT_S)
         self.env = env
         self.log = open(os.path.join(cwd, "server.log"), "w+", encoding="utf-8")
@@ -259,7 +259,7 @@ def hliuth_module(sf):
     expect(ports and "x" in ports["in"] and "y" in ports["out"], f"twice.hl's >> signet: line not read: {m}")
     r = sf.run("twice.hl", 40, "connect(21.0, twice.x)")
     if not shutil.which("hlc"):
-        expect("hlc not found on PATH" in r.get("error", "") + r.get("output", ""), f"no word of the missing hlc: {r}")
+        expect(r.get("error") == "twice.hl needs Hliuth hlc 0.1.3 or later on PATH (not found)", f"no word of the missing hlc: {r}")
         return
     expect(r.get("status") == "complete", f"twice.hl: {r.get('status')} {r.get('error', '')}")
     expect(sig(sf, f"{CAMP}-{CARD}-40-twice.y.sig").get("text") == "42.0", "42.0 not passed")
@@ -474,6 +474,7 @@ def wiring_import(sf):
                                       "signals": p["signals"], "live": c["live"], "points": card["points"]})
         res = sf.finish(p["seq"], r["id"]) if res.get("status") == "running" else res
         expect(res.get("status") == "complete", f"point {p['seq']}: {res.get('error', '')}")
+    expect(all(p["autorun"] is True for p in card["points"]), "IMPORT .SG didn't set AUTORUN on every point")
     v = sig(sf, f"SC-060-{r['id']}-20-gain.s2.sig")
     expect(abs(float(v["head"][1].split(": ")[1]) - K1 * WAVE[1]) < 1e-5, f"s2 {v['head']}")
     sf.wired = card
@@ -544,6 +545,8 @@ def import_sg_cli(sf):
     with open(os.path.join(folder, "SC-070.camp"), encoding="utf-8") as f:
         camp = json.load(f)
     expect(camp["id"] == "SC-070" and len(camp["live"]) == 2 and len(camp["modules"]) == 3, f"campaign {camp}")
+    with open(os.path.join(folder, "TC-001.test"), encoding="utf-8") as f:
+        expect(all(p["autorun"] is True for p in json.load(f)["points"]), "--import-sg didn't set AUTORUN on every point")
 
 
 @case
@@ -714,7 +717,7 @@ def subsystem_chain(sf):
                                    {"seq": 20, "module": "double.sg", "signals": "connect(10:emit.value!, double.x)"},
                                    {"seq": 30, "module": "scale.py", "signals": "connect(20:double.y!, scale.x)"}]}
     st, g = _sub(sf, card, ["30", "10", "20"])
-    expect(st == 200 and g["system"] == "SB-001:10,20,30" and g["parent"] == "SY-001" and len(g["lines"]) == 2
+    expect(st == 200 and g["system"] == "SB-001" and g["points"] == ["10", "20", "30"] and g["parent"] == "SY-001" and len(g["lines"]) == 2
            and "<svg" in g["svg"], f"10, 20, 30: {st} {g.get('error') or (g['system'], len(g['lines']))}")
     st, g = _sub(sf, card, ["20", "30"])
     expect(st == 200 and {b["label"].split(":")[0] for b in g["boxes"]} == {"20", "30"} and len(g["lines"]) == 1, f"20, 30 keeps only its own lines: {g}")
@@ -747,6 +750,135 @@ def subsystem_icon_saved(sf):
     page = sf.req("/test", raw=True)[1].decode()
     expect('data-act="subsystem"' in page and 'id="buildSubsystemBtn"' in page, "no subsystem icon or BUILD SUBSYSTEM")
     expect("openSubsystemTab" in sf.req("/", raw=True)[1].decode(), "the campaign page can't open SB- tabs")
+    expect('(g.points ? ` [${g.points.join(", ")}]` : "")' in sf.req("/system", raw=True)[1].decode(), "SB- header isn't SB-001 | TC-001 [10, 20, 30]")
+
+
+# ---- Hliuth (5.1.0): Starfire finds an installed hlc (0.1.3 or later); tests/fixtures/hlc stands in for it ----
+FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
+WINDOWS = os.name == "nt"
+
+
+def _hlc_app(sf, name, beside=False):
+    """A second copy of Starfire in its own folder, with twice.hl (and the stand-in hlc, if beside) in its modules folder."""
+    app = os.path.join(os.path.dirname(sf.cwd), name)
+    mods = os.path.join(app, "dist")
+    os.makedirs(mods)
+    if sf.frozen:
+        shutil.copy(sf.cmd[0], app)
+        cmd = [os.path.join(app, os.path.basename(sf.cmd[0]))]
+    else:
+        src = os.path.dirname(sf.cmd[1])
+        shutil.copytree(os.path.join(src, "static"), os.path.join(app, "static"))
+        for f in ("starfire.py", "signet.py"):
+            shutil.copy(os.path.join(src, f), app)
+        cmd = [sys.executable, os.path.join(app, "starfire.py")]
+    with open(os.path.join(mods, "twice.hl"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(MODULES["twice.hl"])
+    if beside:
+        for f in ("hlc", "hlc.cmd"):
+            shutil.copy(os.path.join(FIXTURES, f), mods)
+    cwd = os.path.join(app, "cwd")
+    os.makedirs(cwd)
+    return cmd, cwd
+
+
+def _hlc_run(cmd, cwd, env, extra=()):
+    two = Starfire(cmd + list(extra), cwd, env=env)
+    try:
+        return two.run("twice.hl", 40, "connect(21.0, twice.x)")
+    finally:
+        two.stop()
+
+
+def _built(r):
+    # The check passed and Signet built twice.hl. The stand-in's program says nothing, so only POSIX runs it to the end.
+    expect("needs Hliuth hlc" not in r.get("error", ""), f"hlc refused: {r}")
+    if not WINDOWS:
+        expect(r.get("status") == "complete", f"twice.hl with the stand-in hlc: {r.get('status')} {r.get('error', '')}")
+
+
+@case
+def hlc_on_path(sf):
+    cmd, cwd = _hlc_app(sf, "hlc-path")
+    path = FIXTURES + os.pathsep + os.environ.get("PATH", "")
+    _built(_hlc_run(cmd, cwd, {"PATH": path, "STUB_HLC_VERSION": "0.1.3"}))
+
+
+@case
+def hlc_too_old(sf):
+    cmd, cwd = _hlc_app(sf, "hlc-old")
+    r = _hlc_run(cmd, cwd, {"PATH": FIXTURES + os.pathsep + os.environ.get("PATH", ""), "STUB_HLC_VERSION": "0.1.2"})
+    expect(r.get("status") == "failed" and r.get("error") == "twice.hl needs Hliuth hlc 0.1.3 or later on PATH (found 0.1.2)",
+           f"an old hlc: {r}")
+
+
+@case
+def hlc_setting(sf):
+    if shutil.which("hlc"):
+        raise Skip("an hlc is on PATH")
+    hlc = os.path.join(FIXTURES, "hlc.cmd" if WINDOWS else "hlc")
+    cmd, cwd = _hlc_app(sf, "hlc-flag")
+    _built(_hlc_run(cmd, cwd, {}, ["--hlc", hlc]))
+    cmd, cwd = _hlc_app(sf, "hlc-env")
+    _built(_hlc_run(cmd, cwd, {"STARFIRE_HLC": hlc}))
+
+
+@case
+def hlc_beside_modules(sf):
+    if shutil.which("hlc"):
+        raise Skip("an hlc is on PATH")
+    cmd, cwd = _hlc_app(sf, "hlc-beside", beside=True)
+    _built(_hlc_run(cmd, cwd, {}))
+
+
+@case
+def hlc_real(sf):
+    if not shutil.which("hlc"):
+        raise Skip("no hlc on PATH")
+    hello = os.path.join(sf.mods, "hello.hl")
+    shutil.copy(os.path.join(FIXTURES, "hello.hl"), hello)
+    try:
+        r = sf.run("hello.hl", 41, "connect(41.0, hello.x)")
+        expect(r.get("status") == "complete", f"hello.hl: {r.get('status')} {r.get('error', '')}")
+        expect(sig(sf, f"{CAMP}-{CARD}-41-hello.y.sig").get("text") == "42.0", "hello.hl: 42.0 not passed")
+    finally:
+        os.remove(hello)
+
+
+@case
+def hliuth_cyan(sf):
+    css = sf.req("/static/starfire.css", raw=True)[1].decode()
+    root = css[css.index(":root"):css.index("}", css.index(":root"))]
+    expect("--hl:#35D6E6" in root.replace(" ", ""), "Hliuth isn't cyan in Dark")
+    expect(".mod-hl { color: var(--hl); }" in css and '.pin-btn[data-kind="hl"]' in css, "Hliuth's colour isn't used")
+    for page in ("/", "/test"):
+        expect('".hl": "hl"' in sf.req(page, raw=True)[1].decode(), f"{page} doesn't mark .hl as Hliuth")
+
+
+@case
+def tetra_theme(sf):
+    css = sf.req("/static/starfire.css", raw=True)[1].decode()
+    block = css[css.index('html[data-ink="tetra"]:not([data-theme]) {'):]
+    block = block[:block.index("}")].replace(" ", "")
+    for c in ("--bg:#060B16", "--ebl:#FFB000", "--gb:#02B7AA", "--bl:#20A1D8", "--magenta:#FF00FF"):
+        expect(c in block, f"Tetra lacks {c}")
+    expect('["tetra", "Tetra"]' in sf.req("/", raw=True)[1].decode(), "THEME doesn't cycle to Tetra")
+    for page in ("/", "/test", "/system", "/plot"):
+        expect('if (v === "tetra") r.ink = v;' in sf.req(page, raw=True)[1].decode(), f"{page} doesn't apply Tetra")
+
+
+@case
+def signet_version_named(sf):
+    # The bundled signet.py, SIGNET.md and the README name one Signet (5.1.0 and 5.1.1 named one they didn't bundle)
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    read = lambda f: open(os.path.join(root, f), encoding="utf-8").read()
+    ver = re.search(r'^VERSION = "([^"]+)"', read("signet.py"), re.M).group(1)
+    expect(f"({ver})" in read("SIGNET.md").splitlines()[2], f"SIGNET.md isn't Signet {ver}'s README")
+    readme = read("README.md")
+    new = readme.split("## What's new", 2)[1].split("\n## ", 1)[0]           # this release's section, not the history
+    row = re.search(r"^\| `signet.py` \|.*$", readme, re.M).group(0)
+    named = re.findall(r"Signet [^|\n]*?\(?(\d[\w.]+)\)?,? built in", new + "\n" + row)
+    expect(named and all(v == ver for v in named), f"README names Signet {sorted(set(named))} built in; signet.py is {ver}")
 
 
 def main():
