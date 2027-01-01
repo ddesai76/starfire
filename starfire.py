@@ -2,8 +2,8 @@
 
 # starfire.py:    TEST ENGINEERING DESIGN SUITE
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-31
-# VERSION:        5.2.0 (GARNET)
+# UPDATED:        2027-01-01
+# VERSION:        5.3.0 (GARNET)
 #
 
 """
@@ -76,9 +76,8 @@ class TestPoint:
     initial: str = ""
     quality: str = ""
     locked: bool = False
-    flagged: bool = False
     images: list = field(default_factory=list)
-    files: list = field(default_factory=list)      # uploaded with the + button
+    files: list = field(default_factory=list)      # the point's files: module output, .test, Signals
     parameters: list = field(default_factory=list)  # [[name, value]], passed to modules
     signals: str = ""                                # Signet code, run before a module
     runs: dict = field(default_factory=dict)         # module stem -> last run status
@@ -135,8 +134,8 @@ class TestCard:
         refs = _normalize_pair_list(d.get("references", []), 3)
         notes = _normalize_pair_list(d.get("notes", []), 2)
         warnings = _normalize_pair_list(d.get("warnings", []), 2)
-        base = {k: v for k, v in d.items()
-                if k not in ("points", "nomenclature", "references", "notes", "warnings")}
+        base = {k: v for k, v in d.items() if k in {f.name for f in fields(TestCard)}
+                and k not in ("points", "nomenclature", "references", "notes", "warnings")}
         return TestCard(points=pts, nomenclature=nom, references=refs,
                          notes=notes, warnings=warnings, **base)
 
@@ -319,7 +318,6 @@ class Campaign:
     tests: list = field(default_factory=list)           # list[CampaignTestRow] -- "Test Series"
     ancillary_tests: list = field(default_factory=list)   # list[CampaignTestRow]
     sections: list = field(default_factory=list)         # list[(header, text)]
-    jira_epic_key: str = ""
     reports: dict = field(default_factory=dict)
     # The campaign report (SR-xxx), once built: {"items": [section | vcrm | report | system, ...]}.
     campaign_report: dict = None
@@ -334,7 +332,8 @@ class Campaign:
         tests, ancillary_tests = rows("tests"), rows("ancillary_tests")
         known = {f.name for f in fields(CampaignModule)}
         modules = [CampaignModule(**{k: v for k, v in m.items() if k in known}) for m in d.get("modules", [])]
-        base = {k: v for k, v in d.items() if k not in ("tests", "ancillary_tests", "modules", "system", "subsystem")}
+        base = {k: v for k, v in d.items() if k in {f.name for f in fields(Campaign)}    # drops retired keys (jira_epic_key)
+                and k not in ("tests", "ancillary_tests", "modules")}
         return Campaign(tests=tests, ancillary_tests=ancillary_tests, modules=modules, **base)
 
     def to_dict(self) -> dict:
@@ -1278,35 +1277,6 @@ def list_point_files(campaign_id: str, card_id: str, attached: dict = None) -> d
     return out
 
 
-_CARD_FILE_MAX = 25_000_000   # bytes
-
-
-def add_card_file(campaign_id: str, card_id: str, point, name: str, data: bytes) -> dict:
-    """Save an uploaded file as <campaign>-<card>-<point>-<name> (a name already starting
-    <campaign>-<card>- is kept); never replaces an existing file with different contents."""
-    prefix = _point_prefix(campaign_id, card_id) + "-"
-    seq = str(point)
-    base = re.sub(r"[^A-Za-z0-9._-]", "_", os.path.basename(str(name or "")).strip()).lstrip(".")
-    target = base if base.startswith(prefix) else f"{prefix}{seq}-{base}"
-    if not seq.isdigit() or not base or len(target) > 200:
-        return {"saved": False, "error": "bad file name"}
-    if len(data) > _CARD_FILE_MAX:
-        return {"saved": False, "error": f"file is over {_CARD_FILE_MAX // 1_000_000} MB"}
-    path = os.path.join(os.getcwd(), target)
-    try:
-        with open(path, "xb") as f:
-            f.write(data)
-    except FileExistsError:
-        # Picking a file already in the folder (same name, same bytes) just attaches it.
-        with open(path, "rb") as f:
-            if f.read(_CARD_FILE_MAX + 1) == data:
-                return {"saved": True, "filename": target}
-        return {"saved": False, "error": f"{target} already exists with different contents"}
-    except OSError as e:
-        return {"saved": False, "error": str(e)}
-    return {"saved": True, "filename": target}
-
-
 def _num(s):
     m = re.match(r"\s*([-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)", str(s))
     return float(m.group(1)) if m else None
@@ -1526,7 +1496,7 @@ def _point_file_html(name: str, plot: bool = False, cols: list = None) -> str:
 
 
 def report_plots_html(card: TestCard, campaign_id: str, live, host: str) -> str:
-    """The card's plot pages, each under its title, drawn by plot.js as in its PL- tab. Printed, a WebGL panel
+    """The card's plot pages, each under its title, drawn by plot.js in the TR tab's theme (B/W on paper). Printed, a WebGL panel
     (3-D, a cuboid, a surface) is blank until static images come after Deneb, and says so."""
     if not host or not signet or not hasattr(signet, "plots"):
         return ""
@@ -1544,7 +1514,9 @@ def report_plots_html(card: TestCard, campaign_id: str, live, host: str) -> str:
         return ""
     return ("<h2>Plots</h2>" + "".join(out) + f'<script src="http://{host}/static/plotly.min.js"></script><script src="http://{host}/static/plot.js"></script>'
             "<script>document.querySelectorAll('.rp-plot-page').forEach(el => { const d = JSON.parse(el.dataset.plot);"
-            " const f = drawPage(el, d.page, d.values, (d.page.lines.find(l => l.theme) || {}).theme || 'B/W');"
+            " const r = document.documentElement.dataset, t = !document.body.classList.contains('preview') ? 'B/W'"      # paper: B/W
+            " : r.theme !== 'mono' ? (r.ink === 'tetra' ? 'Tetra' : 'Dark') : ({retro: 'Retro', nvis: 'NVIS', garnet: 'Garnet'})[r.ink] || 'B/W';"
+            " const f = drawPage(el, d.page, d.values, t);"
             " if (!Object.values(f.panels).some(p => p.data.some(t => /3d|surface/.test(t.type)))) el.nextElementSibling.remove(); });</script>")
 
 
@@ -1732,11 +1704,6 @@ def _safe_filename(stem: str, ext: str) -> str:
     return stem + ext
 
 
-
-
-# Optional integrations, each checked once at startup: jira_config.json turns Jira tickets on.
-
-
 def _program_dir() -> str:
     if getattr(sys, "frozen", False) and os.environ.get("APPIMAGE"):     # an AppImage: where the .AppImage file is
         return os.path.dirname(os.path.abspath(os.environ["APPIMAGE"]))
@@ -1748,165 +1715,6 @@ def _modules_dir() -> str:
     here = _program_dir()
     d = os.path.join(here, "dist")
     return d if os.path.isdir(d) or not getattr(sys, "frozen", False) else here
-
-
-# Jira tickets: on only if jira_config.json is in the working directory or next to the program.
-JIRA_CONFIG_FILENAME = "jira_config.json"
-
-JIRA_CONFIG_TEMPLATE = {
-    "base_url": "https://yourteam.atlassian.net",
-    "email": "you@example.com",
-    "api_token": "",
-    "project_key": "PROJ",
-    # Bug for test point tickets, Task for campaign test rows.
-    "issue_type": "Bug",
-    "test_issue_type": "Task",
-    # Set automatically after the first ticket with an epic key.
-    "epic_link_field": None,
-}
-
-
-def _jira_config_path() -> str:
-    # Working directory first, then beside the program (dist/ when run from source).
-    for d in (os.getcwd(), _program_dir(), _modules_dir()):
-        p = os.path.join(d, JIRA_CONFIG_FILENAME)
-        if os.path.isfile(p):
-            return p
-    return os.path.join(os.getcwd(), JIRA_CONFIG_FILENAME)
-
-
-def jira_load_config() -> dict | None:
-    path = _jira_config_path()
-    if not os.path.isfile(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return None
-    required = ("base_url", "email", "api_token", "project_key")
-    if not all(cfg.get(k) for k in required):
-        return None
-    cfg["issue_type"] = cfg.get("issue_type") or "Bug"
-    cfg["test_issue_type"] = cfg.get("test_issue_type") or "Task"
-    cfg["epic_link_field"] = cfg.get("epic_link_field") or None
-    return cfg
-
-
-def _jira_save_epic_field(field_name: str) -> None:
-    # Best-effort cache; a failed write just means re-detecting next time.
-    path = _jira_config_path()
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            cfg = json.load(f)
-        cfg["epic_link_field"] = field_name
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(cfg, f, indent=2)
-    except (OSError, json.JSONDecodeError):
-        pass
-
-
-def _jira_auth_header(cfg: dict) -> str:
-    token = base64.b64encode(f"{cfg['email']}:{cfg['api_token']}".encode()).decode()
-    return f"Basic {token}"
-
-
-def _jira_api_request(cfg: dict, method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
-    url = cfg["base_url"].rstrip("/") + path
-    data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method)
-    req.add_header("Authorization", _jira_auth_header(cfg))
-    req.add_header("Content-Type", "application/json")
-    req.add_header("Accept", "application/json")
-    try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            raw = resp.read()
-            return resp.status, (json.loads(raw) if raw else {})
-    except urllib.error.HTTPError as e:
-        raw = e.read()
-        try:
-            return e.code, json.loads(raw) if raw else {}
-        except json.JSONDecodeError:
-            return e.code, {"errorMessages": [raw.decode(errors="replace")]}
-    except urllib.error.URLError as e:
-        return 0, {"errorMessages": [str(e.reason)]}
-
-
-def _jira_error_text(body: dict) -> str:
-    parts = list(body.get("errorMessages") or [])
-    for field, msg in (body.get("errors") or {}).items():
-        parts.append(f"{field}: {msg}")
-    return "; ".join(parts) if parts else "unknown Jira error"
-
-
-def _jira_find_epic_field(cfg: dict) -> str | None:
-    """Classic projects: find the custom field named 'Epic Link'."""
-    status, body = _jira_api_request(
-        cfg, "GET",
-        f"/rest/api/2/issue/createmeta?projectKeys={cfg['project_key']}&expand=projects.issuetypes.fields",
-    )
-    if status != 200:
-        return None
-    for project in body.get("projects", []):
-        for issuetype in project.get("issuetypes", []):
-            for field_id, field_meta in issuetype.get("fields", {}).items():
-                if (field_meta.get("name") or "").strip().lower() == "epic link":
-                    return field_id
-    return None
-
-
-def jira_create_ticket(summary: str, description: str, epic_key: str = "",
-                    issue_type: str | None = None) -> dict:
-    """Returns {"success": True, "key", "url"} or {"success": False, "error"}; never raises.
-    issue_type overrides the config's issue_type for this call."""
-    cfg = jira_load_config()
-    if not cfg:
-        return {"success": False,
-                 "error": f"No usable {JIRA_CONFIG_FILENAME} found "
-                          f"(or it's missing base_url/email/api_token/project_key)."}
-
-    issue = {
-        "project": {"key": cfg["project_key"]},
-        "summary": summary,
-        "description": description,
-        "issuetype": {"name": issue_type or cfg["issue_type"]},
-    }
-
-    epic_key = (epic_key or "").strip()
-    if epic_key:
-        cached = cfg.get("epic_link_field")
-        if cached:
-            issue[cached] = epic_key if cached != "parent" else {"key": epic_key}
-        else:
-            # Team-managed projects first; no metadata lookup needed.
-            issue["parent"] = {"key": epic_key}
-
-    status, body = _jira_api_request(cfg, "POST", "/rest/api/2/issue", {"fields": issue})
-
-    if status == 201:
-        if epic_key and not cfg.get("epic_link_field"):
-            _jira_save_epic_field("parent")
-        key = body.get("key", "")
-        return {"success": True, "key": key, "url": f"{cfg['base_url'].rstrip('/')}/browse/{key}"}
-
-    # "parent" failed: likely a classic project, so retry with the Epic Link field.
-    if epic_key and not cfg.get("epic_link_field") and "parent" in issue:
-        custom_field = _jira_find_epic_field(cfg)
-        if custom_field:
-            issue.pop("parent")
-            issue[custom_field] = epic_key
-            status2, body2 = _jira_api_request(cfg, "POST", "/rest/api/2/issue", {"fields": issue})
-            if status2 == 201:
-                _jira_save_epic_field(custom_field)
-                key = body2.get("key", "")
-                return {"success": True, "key": key,
-                         "url": f"{cfg['base_url'].rstrip('/')}/browse/{key}"}
-            return {"success": False, "error": _jira_error_text(body2)}
-
-    return {"success": False, "error": _jira_error_text(body)}
-
-
-JIRA_AVAILABLE = jira_load_config() is not None
 
 
 def _static_dir() -> str:
@@ -2790,18 +2598,27 @@ def signet_words() -> list:
     return sorted(w for w in words - {"while", "per", "fixed", "units", "true", "false", "and", "or", "not"} if w.isidentifier())
 
 
-def export_sfx(card: dict, campaign_id: str, live, sources: bool = False) -> dict:
+def export_sfx(card: dict, campaign_id: str, live, sources: bool = False, points=None) -> dict:
     """A card's System file (format 0.0.1, as Signet's .sgx): its wiring, modules with SHA-256 and ports, connections
     and timing, plus the System view's graph under "starfire" so Starfire redraws it as drawn. sources=True embeds
-    each module's source too ("sources", for Skeira)."""
+    each module's source too ("sources", for Skeira). With points, that subsystem (SB-) only: Signals from other
+    points stay connected to their Signal files and are listed under starfire.subsystem.open_inputs."""
     if not signet:
         raise ValueError(_NO_SIGNET)
     tc = TestCard.from_dict(card)
+    g = system_graph(card, campaign_id, live)
+    if points:
+        g = subsystem_graph(g, points)
+        tc.points = [p for p in tc.points if str(p.seq) in g["points"]]
     code = export_wiring(tc)
     write_copies(tc, _modules_dir())
     sx = signet.write_system(code, f"{tc.id}.sg", _modules_dir(), **({"sources": True} if sources else {}))
-    g = system_graph(card, campaign_id, live)
     sx["starfire"] = {k: g[k] for k in ("system", "card", "campaign", "boxes", "lines")}
+    if points:
+        sx["starfire"] |= {"parent": g["parent"], "points": g["points"], "subsystem": {
+            "id": g["system"], "card": tc.id, "points": [int(p) if p.isdigit() else p for p in g["points"]],
+            "open_inputs": [f'{c["module"]}.{c["port"]}' for c in sx["connections"]
+                            if any(r.split(".")[0] not in sx["modules"] for r in c.get("refs") or [])]}}
     return sx
 
 
@@ -3834,162 +3651,11 @@ def break_module(card_id, point_seq, grace: float = 3.0) -> dict:
 
 
 def _fill_flags(html: str) -> str:
-    return (html.replace("__JIRA_AVAILABLE__", "true" if JIRA_AVAILABLE else "false")
-                .replace("__SIGNET_AVAILABLE__", "true" if SIGNET_AVAILABLE else "false"))
+    return html.replace("__SIGNET_AVAILABLE__", "true" if SIGNET_AVAILABLE else "false")
 
 _TEST_HTML = _fill_flags(_read_static("test.html"))
 _CAMPAIGN_HTML = _fill_flags(_read_static("campaign.html"))
 _SYSTEM_HTML = _read_static("system.html")
-
-# Calculator: math and metrics on a point's csv columns, in validate.py's expression syntax
-# (@voltage, max @voltage, @voltage * @current) but no limits. Needs numpy, loaded on first use.
-_CALC_FUNCS = ("max", "min", "mean", "median", "sd", "rms", "range", "abs")
-_CALC_TOKEN = re.compile(r"\s*(?:(\d+\.?\d*(?:[eE][+-]?\d+)?|\.\d+(?:[eE][+-]?\d+)?)|@([A-Za-z_]\w*)|([()+\-*/])|([A-Za-z_]\w*))")
-
-
-class CalcError(Exception):
-    pass
-
-
-def _calc_resolve(name: str, headers: list) -> str:
-    n = name.lower()
-    hits = [h for h in headers if h.lower() == n] or [h for h in headers if h.lower().split("_")[0] == n]
-    if len(hits) == 1:
-        return hits[0]
-    raise CalcError(f"@{name} matches {', '.join(hits)}" if hits else f"no column @{name}")
-
-
-def _calc_tokens(expr: str) -> list:
-    toks, pos = [], 0
-    while expr[pos:].strip():
-        m = _CALC_TOKEN.match(expr, pos)
-        if not m:
-            c = expr[pos:].strip()[0]
-            raise CalcError("limits (< > == AND OR NOT) belong in validate.py" if c in "<>=!" else f"unexpected '{c}'")
-        num, ref, op, word = m.groups()
-        if word and word.lower() not in _CALC_FUNCS:
-            raise CalcError("limits (< > == AND OR NOT) belong in validate.py" if word.lower() in ("and", "or", "not", "any", "all")
-                            else f"unknown word '{word}'")
-        toks.append(("num", float(num)) if num else ("ref", ref) if ref else ("op", op) if op else ("fn", word.lower()))
-        pos = m.end()
-    return toks
-
-
-def _calc_eval(expr: str, table: dict, np):
-    # Recursive descent: + - > * / > unary minus, prefix function > atom. Prefix functions bind tightest.
-    toks, headers, i = _calc_tokens(expr), list(table), [0]
-    if not toks:
-        raise CalcError("empty")
-
-    def take(*vals):
-        t = toks[i[0]] if i[0] < len(toks) else None
-        if t and t[0] in ("op", "fn") and (not vals or t[1] in vals):
-            i[0] += 1
-            return t
-        return None
-
-    def add():
-        v = mul()
-        while (t := take("+", "-")):
-            v = v + mul() if t[1] == "+" else v - mul()
-        return v
-
-    def mul():
-        v = unary()
-        while (t := take("*", "/")):
-            r = unary()
-            if t[1] == "/" and np.any(r == 0):
-                raise CalcError("division by zero")
-            v = v * r if t[1] == "*" else v / r
-        return v
-
-    def unary():
-        if take("-"):
-            return -unary()
-        t = take(*_CALC_FUNCS)
-        if t:
-            v = unary()
-            f = {"max": np.max, "min": np.min, "mean": np.mean, "median": np.median, "sd": np.std, "range": np.ptp,
-                 "rms": lambda x: np.sqrt(np.mean(np.square(x))), "abs": np.abs}[t[1]]
-            return np.asarray(f(v))
-        return atom()
-
-    def atom():
-        if i[0] >= len(toks):
-            raise CalcError("expression ends early")
-        t = toks[i[0]]
-        i[0] += 1
-        if t[0] == "num":
-            return np.asarray(t[1])
-        if t[0] == "ref":
-            return table[_calc_resolve(t[1], headers)]
-        if t[1] == "(":
-            v = add()
-            if not take(")"):
-                raise CalcError("missing ')'")
-            return v
-        raise CalcError(f"unexpected '{t[1]}'")
-
-    with np.errstate(all="ignore"):
-        v = add()
-    if i[0] < len(toks):
-        raise CalcError(f"unexpected '{toks[i[0]][1]}'")
-    return v
-
-
-def _calc_table(path: str, np):
-    # {header: array} of the all-numeric columns of a csv or csv-like .txt (first row is the header
-    # unless it is all numbers; "#" lines ignored), read in full.
-    def isnum(s):
-        try:
-            return np.isfinite(float(s))
-        except ValueError:
-            return False
-    with open(path, encoding="utf-8", errors="replace") as f:
-        rows = [[c.strip() for c in ln.rstrip("\r\n").split(",")] for ln in f if ln.strip() and not ln.lstrip().startswith("#")]
-    if not rows:
-        return {}
-    head = rows[0] if not all(isnum(c) for c in rows[0]) else None
-    data = rows[1:] if head else rows
-    out = {}
-    for i in range(max(len(r) for r in rows)):
-        h = head[i] if head and i < len(head) and head[i] else f"col{i + 1}"
-        cells = [r[i] if i < len(r) else "" for r in data]
-        if cells and all(isnum(c) for c in cells):
-            out[h] = np.array([float(c) for c in cells])
-    return out
-
-
-def calculate(campaign_id: str, card_id: str, name, exprs: list) -> dict:
-    """{"columns": [...], "results": [{"expr", "value"} or {"expr", "error"}]} for a point's csv file.
-    An array result shows its size and first values; a scalar shows 6 significant figures."""
-    try:
-        import numpy as np
-    except ImportError:
-        return {"error": "The calculator needs numpy: pip install numpy"}
-    if not _own_file(campaign_id, card_id, name):
-        return {"error": "file not found"}
-    try:
-        table = _calc_table(os.path.join(os.getcwd(), name), np)
-    except OSError as e:
-        return {"error": str(e)}
-    if not table:
-        return {"error": f"{name} has no numeric columns"}
-    results = []
-    for e in exprs if isinstance(exprs, list) else []:
-        e = str(e)
-        if not e.strip():
-            continue
-        try:
-            v = _calc_eval(e, table, np)
-            vals = np.atleast_1d(v)
-            g = lambda x: f"{float(x):.6g}"
-            results.append({"expr": e, "value": g(v) if v.ndim == 0
-                            else f"{vals.size} samples: " + ", ".join(g(x) for x in vals[:8]) + (" ..." if vals.size > 8 else "")})
-        except CalcError as err:
-            results.append({"expr": e, "error": str(err)})
-    return {"columns": list(table), "results": results}
-
 
 _POINT_FILE_EXTS = ("csv", "txt", "test")
 _POINT_FILE_MAX = 5_000_000   # characters
@@ -4058,7 +3724,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/signet_words":   # the Signals box colours its commands from the bundled Signet
             self._send_json(200, {"words": signet_words()})
         elif path == "/info":           # the folders this copy serves (a second copy asks, see main)
-            self._send_json(200, {"folder": os.getcwd(), "modules": _modules_dir()})
+            self._send_json(200, {"folder": os.getcwd(), "modules": _modules_dir(), "version": _starfire_version()})
         elif path == "/extensions":
             self._send_json(200, {"extensions": [{k: e[k] for k in ("id", "name", "opens", "found")} for e in list_extensions()]})
         elif path == "/module_files":       # the exclude buttons: every runnable file in the modules folder
@@ -4150,26 +3816,6 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send_json(200, {"saved": True, "filename": filename, "path": out_path})
 
-    def _handle_create_jira_ticket(self, raw_body: bytes):
-        # {"summary", "description", "epic_key", "issue_type"}; issue_type
-        # optional -- falls back to cfg["issue_type"] if omitted.
-        if not JIRA_AVAILABLE:
-            self._send_json(404, {"success": False, "error": "Jira integration not available"})
-            return
-        try:
-            payload = json.loads(raw_body)
-        except json.JSONDecodeError as e:
-            self._send_json(400, {"success": False, "error": f"bad request: {e}"})
-            return
-        try:
-            result = jira_create_ticket(
-                payload.get("summary", ""), payload.get("description", ""),
-                payload.get("epic_key", ""), payload.get("issue_type") or None,
-            )
-        except Exception as e:
-            result = {"success": False, "error": f"Jira ticket creation raised: {e}"}
-        self._send_json(200, result)
-
     def _local_json_payload(self, raw_body: bytes):
         """For routes that run or write: only accept a request a web page on
         another site couldn't have sent, a JSON content type (which forces a CORS
@@ -4200,33 +3846,11 @@ class _Handler(BaseHTTPRequestHandler):
                                         payload.get("signals", ""), payload.get("live"), payload.get("modules"),
                                         points=payload.get("points")))
 
-    def _handle_add_card_file(self, raw_body: bytes):
-        # {"campaign", "card", "point", "name", "data": base64} -> <campaign>-<card>-<point>-<name>
-        payload = self._local_json_payload(raw_body)
-        if payload is None:
-            return
-        try:
-            data = base64.b64decode(payload.get("data") or "", validate=True)
-        except (binascii.Error, ValueError, TypeError):
-            self._send_json(400, {"saved": False, "error": "bad request"})
-            return
-        r = add_card_file(str(payload.get("campaign") or ""), str(payload.get("card") or ""),
-                          payload.get("point"), payload.get("name"), data)
-        self._send_json(200 if r["saved"] else 400, r)
-
     def _handle_break_module(self, raw_body: bytes):
         payload = self._local_json_payload(raw_body)
         if payload is None:
             return
         self._send_json(200, break_module(payload.get("card", ""), payload.get("point", "")))
-
-    def _handle_calc(self, raw_body: bytes):
-        # {"campaign", "card", "file", "exprs": [...]} -> {"columns", "results"} (see calculate)
-        payload = self._local_json_payload(raw_body)
-        if payload is None:
-            return
-        self._send_json(200, calculate(str(payload.get("campaign") or ""), str(payload.get("card") or ""),
-                                       payload.get("file"), payload.get("exprs")))
 
     def _handle_save_point_file(self, raw_body: bytes):
         # {"campaign", "card", "point", "ext": "csv"|"txt"|"test", "content"} -> <campaign>-<card>-<point>.<ext>
@@ -4259,8 +3883,6 @@ class _Handler(BaseHTTPRequestHandler):
         raw = self._body()
         if path == "/capture_image":
             return self._handle_capture_image(raw)
-        if path == "/create_jira_ticket":
-            return self._handle_create_jira_ticket(raw)
         if path == "/run_module":
             return self._handle_run_module(raw)
         if path == "/break_module":
@@ -4269,10 +3891,6 @@ class _Handler(BaseHTTPRequestHandler):
             return self._handle_seq_answer(raw)
         if path == "/save_point_file":
             return self._handle_save_point_file(raw)
-        if path == "/calc":
-            return self._handle_calc(raw)
-        if path == "/add_card_file":
-            return self._handle_add_card_file(raw)
         try:
             data = json.loads(raw)
         except json.JSONDecodeError as e:
@@ -4367,7 +3985,7 @@ class _Handler(BaseHTTPRequestHandler):
         elif path == "/export/sfx":
             try:
                 self._send_json(200, export_sfx(data.get("card") or {}, str(data.get("campaign") or ""), data.get("live") or [],
-                                                bool(data.get("sources"))))
+                                                bool(data.get("sources")), data.get("points")))
             except ValueError as e:
                 self._send_json(400, {"error": str(e)})
         # A saved System file redrawn, not live: .sfx, .sgx or .skx, or an old .sys (no svg, no signals)
@@ -4442,12 +4060,24 @@ def _import_sg(script: str, card_id, camp_path) -> int:
 
 
 def _served_folder(port: int):
-    # The working folder of the Starfire already on this port, or None if it isn't Starfire.
+    # (working folder, version) of the Starfire already on this port, or None if it isn't Starfire.
     try:
         with urllib.request.urlopen(f"http://localhost:{port}/info", timeout=2) as r:
-            return json.load(r).get("folder")
-    except (OSError, ValueError, AttributeError):
+            info = json.load(r)
+            return (info["folder"], info.get("version") or "before 5.3") if info.get("folder") else None
+    except (OSError, ValueError, AttributeError, TypeError):
         return None
+
+
+def _starfire_version() -> str:
+    # This file's stamped VERSION line (release.sh); a binary carries starfire.py beside static/.
+    base = sys._MEIPASS if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS") else os.path.dirname(os.path.abspath(__file__))
+    try:
+        with open(os.path.join(base, "starfire.py"), encoding="utf-8") as f:
+            m = re.search(r"^# VERSION: *([0-9.]+)", f.read(2000), re.M)
+        return m.group(1) if m else "?"
+    except OSError:
+        return "?"
 
 
 class _Server(ThreadingHTTPServer):
@@ -4487,14 +4117,17 @@ def main() -> int:
             break
         except OSError as e:
             busy = e.errno in (errno.EADDRINUSE, getattr(errno, "WSAEADDRINUSE", None))
-            other = _served_folder(port) if busy else None
-            if other is None:
+            found = _served_folder(port) if busy else None
+            if found is None:
                 print(f"ERROR: can't listen on port {port}: {e.strerror}.")
                 if busy:
                     print("       Something other than Starfire is using it: use --port to pick another.")
                 return 1
+            other, running = found
             if os.path.normcase(os.path.realpath(other)) == os.path.normcase(os.path.realpath(os.getcwd())):
-                print(f"Starfire is already running in this folder: {url}")
+                print(f"Starfire {running} is already running in this folder: {url}")
+                if running != _starfire_version():
+                    print(f"       This is Starfire {_starfire_version()}: close the other one to use it.")
                 if not args.no_browser:
                     webbrowser.open(url)
                 return 0

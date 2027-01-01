@@ -2,8 +2,8 @@
 #
 # starfi.sh:      BUILD AND RUN LAUNCHER (LINUX)
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-09
-# VERSION:        0.4.0
+# UPDATED:        2027-01-01
+# VERSION:        0.4.1
 
 # Builds the Linux binary `starfire` (via PyInstaller) into a dist folder, and/or runs it.
 # The default dist folder is dist/.
@@ -39,7 +39,7 @@
 #   * Build as a new dist:                     bash starfi.sh --build --new dist2
 #   * Build and run as a new dist:             bash starfi.sh --all --new dist2
 #
-# Output: a dist folder containing starfire and (if placed next to starfi.sh) jira_config.json.
+# Output: a dist folder containing starfire.
 # Modules already in the dist folder are unaffected, unless --clean removes the folder.
 
 set -euo pipefail
@@ -144,21 +144,14 @@ if [ "$BUILD" -eq 1 ]; then
   mkdir -p "$DIST"
   pyinstaller --onefile --name starfire \
     --add-data "$(pwd)/static:static" \
+    --add-data "$(pwd)/starfire.py:." \
     --distpath "$(pwd)/$DIST" \
     --workpath "$WORKDIR" \
     --specpath "$WORKDIR" \
     starfire.py
 
-  # Jira is optional: copied in only if you have a config next to starfi.sh.
-  if [ -f jira_config.json ]; then
-    cp jira_config.json "$DIST/jira_config.json"
-    JIRA_NOTE="copied jira_config.json"
-  else
-    JIRA_NOTE="no jira_config.json here -- Jira ticketing stays off"
-  fi
-
   echo
-  echo "Built: $DIST/starfire ($JIRA_NOTE)"
+  echo "Built: $DIST/starfire"
 
   if [ "$APPIMAGE" -eq 1 ]; then
     APPDIR="$WORKDIR/Starfire.AppDir"
@@ -188,13 +181,6 @@ if [ "$BUILD" -eq 1 ]; then
     BINARY="$(realpath "$DIST/starfire")"
     RUNDIR="$HOME/Starfire"
     mkdir -p "$RUNDIR"
-
-    # Jira reads jira_config.json from the working directory, which for the
-    # menu entry is RUNDIR.
-    if [ -f "$DIST/jira_config.json" ]; then
-      cp "$DIST/jira_config.json" "$RUNDIR/"
-      echo "Copied $DIST/jira_config.json -> $RUNDIR/jira_config.json"
-    fi
 
     ICON_DEST=""
     if [ -n "$ICON" ]; then

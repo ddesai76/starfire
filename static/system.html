@@ -219,7 +219,7 @@ document.getElementById("pngBtn").addEventListener("click", () => graph && expor
 document.getElementById("sysBtn").addEventListener("click", async () => {
   const st = document.getElementById("status");
   try {
-    const body = Object.assign({sources: document.getElementById("sourcesTick").checked}, await input());
+    const body = Object.assign({sources: document.getElementById("sourcesTick").checked}, await input(), subPoints.length ? {points: subPoints} : {});
     const res = await fetch("/export/sfx", {method: "POST", body: JSON.stringify(body)});
     const sx = await res.json();
     if (!res.ok) throw new Error(sx.error || res.status);
@@ -233,7 +233,6 @@ window.setAppendVisible = on => { document.getElementById("appendBtn").style.dis
 try { window.setAppendVisible(!imported && window.parent !== window && window.parent.srIsOpen && window.parent.srIsOpen()); } catch (e) {}
 if (imported) document.getElementById("refreshBtn").style.display = document.getElementById("sysBtn").style.display =
   document.getElementById("sourcesBox").style.display = "none";
-if (subPoints.length) document.getElementById("sysBtn").style.display = document.getElementById("sourcesBox").style.display = "none";
 document.getElementById("appendBtn").addEventListener("click", () => {
   if (graph) document.getElementById("status").textContent = window.parent.srAppend({type: "system", card: graph.card});
 });

@@ -1,8 +1,8 @@
 #
 # starfire.ps1:   BUILD AND RUN LAUNCHER (WINDOWS)
 # AUTHOR:         DANIEL DESAI
-# UPDATED:        2026-12-09
-# VERSION:        5.0.0 (GARNET)
+# UPDATED:        2027-01-01
+# VERSION:        5.3.0 (GARNET)
 
 # The Windows counterpart of starfi.sh: builds starfire.exe (via PyInstaller) into a dist folder, and/or runs it.
 # The default dist folder is dist\. Needs Python 3 (python.org or winget; not the Microsoft Store stub).
@@ -22,7 +22,7 @@
 #   * Delete the dist folder:                  .\starfire.ps1 -Clean
 #   * Build as a new dist:                     .\starfire.ps1 -Build -New dist2
 #
-# Output: a dist folder containing starfire.exe and (if placed next to this script) jira_config.json.
+# Output: a dist folder containing starfire.exe.
 # Modules already in the dist folder are unaffected, unless -Clean removes the folder.
 
 param([switch]$Build, [switch]$All, [switch]$Clean, [string]$New = "")
@@ -72,6 +72,7 @@ if ($Build) {
         # PyInstaller on Windows takes SOURCE;DEST (';', as the source path has a drive-letter ':')
         & $py -m PyInstaller --onefile --name starfire `
             --add-data "$PSScriptRoot\static;static" `
+            --add-data "$PSScriptRoot\starfire.py;." `
             --distpath "$PSScriptRoot\$Dist" `
             --workpath $work `
             --specpath $work `
@@ -81,14 +82,7 @@ if ($Build) {
         Remove-Item -Recurse -Force $work -ErrorAction SilentlyContinue
     }
 
-    # Jira is optional: copied in only if you have a config next to this script.
-    if (Test-Path jira_config.json) {
-        Copy-Item jira_config.json "$Dist\jira_config.json"
-        $note = "copied jira_config.json"
-    } else {
-        $note = "no jira_config.json here -- Jira ticketing stays off"
-    }
-    Write-Host "`nBuilt: $Dist\starfire.exe ($note)"
+    Write-Host "`nBuilt: $Dist\starfire.exe"
 }
 
 # The default action, and the second half of -All. Runs from the dist folder.

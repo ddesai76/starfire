@@ -89,18 +89,10 @@
 </div></div>
 
 <script>
-// True only if jira_config.json was found in the working directory at
-// startup -- see the Jira section of starfire.py.
-const JIRA_AVAILABLE = __JIRA_AVAILABLE__;
-
 // True only if starfire was built with signet.py: the Signals box, live ticks and build system need it.
 const SIGNET_AVAILABLE = __SIGNET_AVAILABLE__;
 // Subsystems need Signet and the campaign page, which holds the System (SY-) and subsystem (SB-) tabs.
 const SUBSYSTEMS = SIGNET_AVAILABLE && (() => { try { return window.parent !== window && !!window.parent.openSubsystemTab; } catch (e) { return false; } })();
-
-// Set by the campaign page right after this iframe loads (openTestTab());
-// `var` (not `let`) so that external write reaches this binding.
-var starfireJiraEpicKey = "";
 
 let card = {
   id: "TC-001", title: "Untitled Test Card", revision: "A", author: "",
@@ -151,25 +143,18 @@ function duplicatePoint(i) {
   const src = card.points[i];
   card.points.splice(i + 1, 0, {seq: duplicateSeq(card.points, i), action: src.action, expected: src.expected,
                      observed: "", reference: src.reference, responsible_party: src.responsible_party,
-                     date: "", time: "", initial: "", quality: "", locked: false, flagged: false, images: [], files: [],
+                     date: "", time: "", initial: "", quality: "", locked: false, images: [], files: [],
                      parameters: (src.parameters || []).map(r => [...r]), signals: src.signals || "", runs: {},
                      module: src.module || "", args: src.args || ""});
 }
 
 // Google Material Symbols, embedded inline (not a file/CDN) so they work
 // fully offline; fill="currentColor" picks up each button's own hover color.
-const ICON_FLAG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M200-120v-680h360l16 80h224v400H520l-16-80H280v280h-80Zm300-440Zm86 160h134v-240H510l-16-80H280v240h290l16 80Z"/></svg>';
 const ICON_PHOTO_CAMERA = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M480-260q75 0 127.5-52.5T660-440q0-75-52.5-127.5T480-620q-75 0-127.5 52.5T300-440q0 75 52.5 127.5T480-260Zm0-80q-42 0-71-29t-29-71q0-42 29-71t71-29q42 0 71 29t29 71q0 42-29 71t-71 29ZM160-120q-33 0-56.5-23.5T80-200v-480q0-33 23.5-56.5T160-760h126l74-80h240l74 80h126q33 0 56.5 23.5T880-680v480q0 33-23.5 56.5T800-120H160Zm0-80h640v-480H638l-73-80H395l-73 80H160v480Zm320-240Z"/></svg>';
-const ICON_ADD_A_PHOTO = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M440-440ZM120-120q-33 0-56.5-23.5T40-200v-480q0-33 23.5-56.5T120-760h126l74-80h240v80H355l-73 80H120v480h640v-360h80v360q0 33-23.5 56.5T760-120H120Zm640-560v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80ZM440-260q75 0 127.5-52.5T620-440q0-75-52.5-127.5T440-620q-75 0-127.5 52.5T260-440q0 75 52.5 127.5T440-260Zm0-80q-42 0-71-29t-29-71q0-42 29-71t71-29q42 0 71 29t29 71q0 42-29 71t-71 29Z"/></svg>';
 const ICON_SPEED = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M480-316.5q38-.5 56-27.5l224-336-336 224q-27 18-28.5 55t22.5 61q24 24 62 23.5Zm0-483.5q59 0 113.5 16.5T696-734l-76 48q-33-17-68.5-25.5T480-720q-133 0-226.5 93.5T160-400q0 42 11.5 83t32.5 77h552q23-38 33.5-79t10.5-85q0-36-8.5-70T766-540l48-76q30 47 47.5 100T880-406q1 57-13 109t-41 99q-11 18-30 28t-40 10H204q-21 0-40-10t-30-28q-26-45-40-95.5T80-400q0-83 31.5-155.5t86-127Q252-737 325-768.5T480-800Zm7 313Z"/></svg>';
-const ICON_CALC = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h560q33 0 56.5 23.5T840-760v560q0 33-23.5 56.5T760-120H200Zm0-80h560v-560H200v560ZM250-660h160v40H250Zm40-40h40v120h-40ZM550-660h160v40H550ZM550-420h160v40H550ZM550-330h160v40H550ZM250-370h160v40H250Z"/></svg>';
 const ICON_BOLT = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="m422-232 207-248H469l29-227-185 267h139l-30 208ZM320-80l40-280H160l360-520h80l-40 320h240L400-80h-80Zm151-390Z"/></svg>';
-// Crosshair: "sample this reading". Children set fill="none" explicitly, since
-// .btn-icon svg's CSS fill would otherwise paint them solid.
-const ICON_BOOKMARK_ADD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M200-120v-640q0-33 23.5-56.5T280-840h240v80H280v518l200-86 200 86v-278h80v400L480-240 200-120Zm80-640h240-240Zm400 160v-80h-80v-80h80v-80h80v80h80v80h-80v80h-80Z"/></svg>';
 const ICON_ARROW_UPWARD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M440-160v-487L216-423l-56-57 320-320 320 320-56 57-224-224v487h-80Z"/></svg>';
 const ICON_ARROW_DOWNWARD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M440-800v487L216-537l-56 57 320 320 320-320-56-57-224 224v-487h-80Z"/></svg>';
-const ICON_ADD = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M440-440H200v-80h240v-240h80v240h240v80H520v240h-80v-240Z"/></svg>';
 const ICON_ATTACH = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M720-330q0 104-73 177T470-80q-104 0-177-73t-73-177v-370q0-75 52.5-127.5T400-880q75 0 127.5 52.5T580-700v350q0 46-32 78t-78 32q-46 0-78-32t-32-78v-330h80v330q0 13 8.5 21.5T470-320q13 0 21.5-8.5T500-350v-350q-1-42-29.5-71T400-800q-42 0-71 29t-29 71v370q-1 71 49 120.5T470-160q70 0 119-49.5T640-330v-390h80v390Z"/></svg>';
 const ICON_CONTENT_COPY = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M360-240q-33 0-56.5-23.5T280-320v-480q0-33 23.5-56.5T360-880h360q33 0 56.5 23.5T800-800v480q0 33-23.5 56.5T720-240H360Zm0-80h360v-480H360v480ZM200-80q-33 0-56.5-23.5T120-160v-560h80v560h440v80H200Zm160-240v-480 480Z"/></svg>';
 const ICON_BRANCH = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -960 960 960" fill="currentColor"><path d="M240-840h80v720h-80ZM320-400v-113l264-264 57 57ZM480-840h280v280Z"/></svg>';
@@ -194,7 +179,7 @@ function qualitySelect(i, current) {
   return `<select data-i="${i}" data-f="quality">${opts}</select>`;
 }
 
-// One camera stream shared across all points, acquired once via
+// One camera stream shared across all points, held while a camera panel is open, via
 // getUserMedia() -- reaches any UVC-class video device the OS exposes.
 let cameraStream = null;
 let cameraVideo = null;
@@ -223,7 +208,7 @@ async function ensureCameraStream() {
 function reattachPreviewIfOpen() {
   if (previewOpenIndex === null) return;
   const slot = document.getElementById("pt-camera-" + previewOpenIndex);
-  if (slot && cameraVideo) slot.appendChild(cameraVideo);
+  if (slot && cameraVideo) slot.insertBefore(cameraVideo, slot.firstChild);   // video above CAPTURE
 }
 
 function showCamMessage(i, text) {
@@ -258,51 +243,21 @@ async function capturePointImage(i) {
   }
 }
 
-async function createJiraTicket(i) {
-  const p = card.points[i];
-  const msgEl = document.getElementById("pt-jira-msg-" + i);
-  if (msgEl) msgEl.innerHTML = "Creating ticket...";
-  const summary = `${card.id} pt ${p.seq}: ${(p.action || "(no action text)").slice(0, 120)}`;
-  const description = [
-    `Test: ${card.id} -- ${card.title}`,
-    `Point ${p.seq}`,
-    `Action: ${p.action || ""}`,
-    `Expected: ${p.expected || ""}`,
-    `Observed: ${p.observed || ""}`,
-    `Reference: ${p.reference || ""}`,
-    `Quality: ${p.quality || ""}`,
-  ].join("\n");
-  try {
-    const res = await fetch("/create_jira_ticket", {
-      method: "POST",
-      body: JSON.stringify({summary, description, epic_key: starfireJiraEpicKey || ""}),
-    });
-    const result = await res.json();
-    if (!msgEl) return;
-    if (result.success) {
-      msgEl.innerHTML = `Created <a href="${esc(result.url)}" target="_blank" rel="noopener">${esc(result.key)}</a>`;
-    } else {
-      msgEl.textContent = `Ticket creation failed: ${result.error || "unknown error"}`;
-    }
-  } catch (err) {
-    if (msgEl) msgEl.textContent = `Ticket creation failed: ${err}`;
-  }
-}
-
+// The camera button opens the point's camera panel, with CAPTURE in it; closing it releases the camera.
 function togglePreview(i) {
-  if (previewOpenIndex === i) {
-    if (cameraVideo && cameraVideo.parentElement) cameraVideo.parentElement.removeChild(cameraVideo);
-    previewOpenIndex = null;
-    return;
-  }
+  if (previewOpenIndex === i) { closeCamera(); renderPoints(); return; }
   ensureCameraStream().then(() => {
-    const slot = document.getElementById("pt-camera-" + i);
-    if (cameraVideo.parentElement) cameraVideo.parentElement.removeChild(cameraVideo);
-    slot.appendChild(cameraVideo);
     previewOpenIndex = i;
+    renderPoints();
   }).catch(() => {
     showCamMessage(i, "No camera available");
   });
+}
+
+function closeCamera() {
+  if (cameraVideo && cameraVideo.parentElement) cameraVideo.parentElement.removeChild(cameraVideo);
+  previewOpenIndex = null;
+  if (cameraStream) { cameraStream.getTracks().forEach(t => t.stop()); cameraStream = null; }
 }
 
 // Measure (gauge): a live view of the point's signals -- its modules' outputs and the
@@ -358,10 +313,10 @@ function measurePanelHtml(i, p) {
   let body = "";
   if (!st.list.length) body = `<div class="hint">No signals on this point yet: run a module, or connect one in the Signals box.</div>`;
   else if (!v) body = "";
-  else if (v.error) body = `<div class="calc-out err">${esc(v.error)}</div>`;
-  else if (v.scalar) body = `<div class="calc-out">${esc(v.text)}</div>`;
-  else if (v.head) body = `<div class="calc-out arr">${v.head.map(esc).join("<br>")}${v.count > v.head.length ? `<br>... ${v.count} entries` : ""}</div>`;
-  else body = `<div class="calc-out arr">${esc(v.text)}</div>`;
+  else if (v.error) body = `<div class="measure-out err">${esc(v.error)}</div>`;
+  else if (v.scalar) body = `<div class="measure-out">${esc(v.text)}</div>`;
+  else if (v.head) body = `<div class="measure-out arr">${v.head.map(esc).join("<br>")}${v.count > v.head.length ? `<br>... ${v.count} entries` : ""}</div>`;
+  else body = `<div class="measure-out arr">${esc(v.text)}</div>`;
   const group = (role, title) => {
     const opts = st.list.filter(s => s.role === role)
       .map(s => `<option value="${esc(s.file)}"${s.file === st.file ? " selected" : ""}>${esc(s.label)}</option>`).join("");
@@ -950,96 +905,6 @@ function bindModulePanel(i) {
 
 // Redraws just this point's module panel (not the whole list) so a run
 // finishing doesn't steal focus from whatever the person is typing elsewhere.
-// Calculator: math and metrics on one of the point's csv files (see calculate() in starfire.py).
-// Transient like the module panel: {open, file, exprs, results, columns, error}, keyed by the point.
-const calcState = new WeakMap();
-function calcIsOpen(p) { return !!(calcState.get(p) || {}).open; }
-
-function calcFiles(p) {
-  return (p.files || []).filter(n => /\.(csv|txt)$/i.test(n) && !/-VAL\.txt$/i.test(n));
-}
-
-function calcPanelHtml(i, p) {
-  const st = calcState.get(p), files = calcFiles(p);
-  if (!files.length) return `<div class="pt-cam-msg">No csv on this point. Run a module or add a file first.</div>`;
-  if (!st.file || !files.includes(st.file)) { st.file = files[0]; st.columns = null; }
-  const chips = (st.columns || []).map(c => `<button class="btn mini calc-chip" data-calccol="${i}" data-name="${esc(c)}" title="insert @${esc(c)}">@${esc(c)}</button>`).join("");
-  const rows = st.exprs.map((e, j) => `
-    <div class="calc-row">
-      <input data-calcexpr="${i}" data-j="${j}" value="${esc(e)}" spellcheck="false">
-      <div class="calc-out" id="pt-calcout-${i}-${j}"></div>
-    </div>`).join("");
-  return `
-    <div class="send-row mod-row">
-      <div><label>File</label>
-      <select data-calcfile="${i}">${files.map(n => `<option${n === st.file ? " selected" : ""}>${esc(n)}</option>`).join("")}</select></div>
-      <button class="btn mini" data-calcclear="${i}" title="clear all expressions and results">AC</button>
-    </div>
-    <div class="calc-chips">${chips}</div>
-    ${rows}
-    <div class="module-status failed" id="pt-calcmsg-${i}">${esc(st.error || "")}</div>`;
-}
-
-function showCalc(i) {
-  const st = calcState.get(card.points[i]);
-  const msg = document.getElementById("pt-calcmsg-" + i);
-  if (msg) msg.textContent = st.error || "";
-  st.exprs.forEach((_, j) => {
-    const out = document.getElementById(`pt-calcout-${i}-${j}`);
-    const r = (st.results || [])[j];
-    if (!out) return;
-    out.className = "calc-out" + (r && r.error ? " err" : r && r.value.includes("samples") ? " arr" : "");
-    out.textContent = r ? (r.error || r.value) : "";
-  });
-}
-
-// One request evaluates every non-empty row; /calc skips empty ones, so results are matched back by expression.
-async function runCalc(i) {
-  const p = card.points[i], st = calcState.get(p);
-  try {
-    const res = await fetch("/calc", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({campaign: pointCampaign() || "XX-000", card: card.id, file: st.file, exprs: st.exprs}),
-    });
-    const r = await res.json();
-    st.error = r.error || "";
-    if (r.error) st.results = [];
-    else {
-      const by = new Map(r.results.map(x => [x.expr, x]));
-      st.results = st.exprs.map(e => by.get(e));
-      if (!st.columns) { st.columns = r.columns; renderPoints(); return; }
-    }
-  } catch (err) {
-    st.error = `Calculator failed: ${err}`;
-  }
-  showCalc(i);
-}
-
-function bindCalcPanel(i) {
-  const root = document.getElementById("pt-calc-" + i);
-  const p = card.points[i], st = calcState.get(p);
-  if (!root || !st || !st.open || !root.firstElementChild || root.querySelector("select") === null) return;
-  let timer = null, last = null;
-  const later = () => { clearTimeout(timer); timer = setTimeout(() => runCalc(i), 250); };
-  root.querySelector("select").addEventListener("change", e => {
-    st.file = e.target.value; st.columns = null; st.results = null; renderPoints();
-  });
-  root.querySelector("[data-calcclear]").addEventListener("click", () => {
-    st.exprs = [""]; st.results = []; st.error = ""; renderPoints();
-  });
-  root.querySelectorAll("input[data-calcexpr]").forEach(inp => {
-    inp.addEventListener("input", () => { st.exprs[+inp.dataset.j] = inp.value; later(); });
-    inp.addEventListener("focus", () => { last = inp; });
-  });
-  root.querySelectorAll("[data-calccol]").forEach(btn => btn.addEventListener("click", () => {
-    const inp = last || root.querySelector("input[data-calcexpr]");
-    inp.value += (inp.value && !/[\s(]$/.test(inp.value) ? " " : "") + "@" + btn.dataset.name;
-    st.exprs[+inp.dataset.j] = inp.value; inp.focus(); later();
-  }));
-  if (!st.results) { runCalc(i); } else { showCalc(i); }
-}
-
 function moduleIsOpen(p) { return !!(moduleState.get(p) || {}).open; }
 
 function refreshModulePanel(p) {
@@ -1058,32 +923,6 @@ function attachFile(p, name) {
   if ((p.files || []).includes(name)) return false;
   p.files = (p.files || []).concat(name);
   return true;
-}
-
-// Uploads a file as <campaign>-<card>-<point>-<name> and attaches it to the point.
-async function addCardFile(p, file) {
-  const st = moduleState.get(p) || {};
-  moduleState.set(p, st);
-  try {
-    const data = await new Promise((ok, no) => {
-      const r = new FileReader();
-      r.onload = () => ok(String(r.result).split(",")[1] || "");
-      r.onerror = () => no(r.error);
-      r.readAsDataURL(file);
-    });
-    const res = await fetch("/add_card_file", {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({campaign: pointCampaign() || "XX-000", card: card.id, point: p.seq, name: file.name, data}),
-    });
-    const r = await res.json();
-    st.fileMsg = r.saved ? "" : `Add failed: ${r.error || "unknown error"}`;
-    if (r.saved) attachFile(p, r.filename);
-  } catch (err) {
-    st.fileMsg = `Add failed: ${err}`;
-  }
-  if (st.fileMsg) st.open = true;   // a failure shows in the module panel
-  renderPoints();
 }
 
 async function runModule(p, pinned) {
@@ -1307,11 +1146,6 @@ function pointCampaign() {
 }
 
 // <campaign>-<card>-<point>.<ext>, as the server will name it.
-function pointFileName(p, ext) {
-  const part = s => String(s || "").trim().replace(/[^A-Za-z0-9._-]/g, "_");
-  return `${part(pointCampaign()) || "XX-000"}-${part(card.id) || "TC"}-${p.seq}.${ext}`;
-}
-
 // Saves text next to the .test files; returns the line to show.
 async function savePointFile(p, ext, content) {
   try {
@@ -1333,19 +1167,15 @@ function renderPoints() {
   list.innerHTML = "";
   card.points.forEach((p, i) => {
     const locked = !!p.locked;
-    const flagged = !!p.flagged;
     const dis = locked ? "disabled" : "";
     const div = document.createElement("div");
-    div.className = "pt-card" + (locked ? " locked" : "") + (flagged ? " flagged" : "");
+    div.className = "pt-card" + (locked ? " locked" : "");
     const imgChips = (p.images || []).map(fn =>
       `<span class="thumb-chip">${ICON_IMAGE} ${esc(fn)} <button class="btn mini btn-x" data-rm-img="${esc(fn)}" data-i="${i}">x</button></span>`
     ).join("");
-    const fileChips = (p.files || []).map(fn =>
+    const fileChips = (p.files || []).filter(fn => fn.endsWith(".sig")).map(fn =>   // Signals only; p.files keeps the rest
       `<span class="thumb-chip">${ICON_ATTACH} ${esc(fn.replace(/\.sig$/, "!"))}${canSetLive() ? ` <label class="live-tick" title="live: Signet code anywhere in the campaign can use it"><input type="checkbox" data-live="${esc(fn)}" data-i="${i}"${isLive(p, fn) ? " checked" : ""}>live</label>` : ""} <button class="btn mini btn-x" data-rm-file="${esc(fn)}" data-i="${i}">x</button></span>`
     ).join("");
-    // Ticket is offered on CAUTION/FAIL (a verdict), not on flagged,
-    // which is just a "pay attention here" highlight independent of pass/fail.
-    const showJiraBtn = JIRA_AVAILABLE && (p.quality === "CAUTION" || p.quality === "FAIL");
     const feed = feedFile(p), last = i === card.points.length - 1;
     div.innerHTML = `
       <div class="pt-head">
@@ -1353,14 +1183,9 @@ function renderPoints() {
         <input class="seq" data-i="${i}" data-f="seq" value="${esc(p.seq)}">
         ${locked ? '<span class="lock-tag">🔒 locked</span>' : ""}
         <div class="pt-btns">
-          <button class="btn mini btn-icon flag-btn${flagged ? " flagged" : ""}" data-act="flag" data-i="${i}" title="flag">${ICON_FLAG}</button>
-          <button class="btn mini btn-icon" data-act="preview" data-i="${i}" title="camera preview">${ICON_PHOTO_CAMERA}</button>
-          <button class="btn mini btn-icon" data-act="capture" data-i="${i}" title="capture image">${ICON_ADD_A_PHOTO}</button>
+          <button class="btn mini btn-icon" data-act="preview" data-i="${i}" title="camera">${ICON_PHOTO_CAMERA}</button>
           <button class="btn mini btn-icon measure-toggle" data-act="measure" data-i="${i}" title="measure">${ICON_SPEED}</button>
           <button class="btn mini btn-icon module-toggle" data-act="module" data-i="${i}" title="activate (run a module)">${ICON_BOLT}</button>
-          <button class="btn mini btn-icon calc-toggle" data-act="calc" data-i="${i}" title="calculator (math and metrics on this point's csv)">${ICON_CALC}</button>
-          <button class="btn mini btn-icon" data-act="addfile" data-i="${i}" title="add a file to this test card">${ICON_ADD}</button>
-          ${showJiraBtn ? `<button class="btn mini btn-icon" data-act="jira" data-i="${i}" title="create Jira ticket">${ICON_BOOKMARK_ADD}</button>` : ""}
           <span class="pt-btn-gap"></span>
           <button class="btn mini btn-icon" data-act="dup" data-i="${i}" title="duplicate as the next point">${ICON_CONTENT_COPY}</button>
           <button class="btn mini btn-icon" data-act="up" data-i="${i}" title="move up">${ICON_ARROW_UPWARD}</button>
@@ -1387,14 +1212,12 @@ function renderPoints() {
         <div><label>Quality</label>${qualitySelect(i, p.quality)}</div>
       </div>
       <div class="pt-expand-row">
-        <div class="pt-camera" id="pt-camera-${i}"></div>
+        <div class="pt-camera" id="pt-camera-${i}">${previewOpenIndex === i ? `<button class="btn mini" data-act="capture" data-i="${i}">capture</button>` : ""}</div>
         <div class="pt-measure" id="pt-measure-${i}">${measurePanelHtml(i, p)}</div>
         <div class="pt-module" id="pt-module-${i}">${moduleIsOpen(p) ? modulePanelHtml(i, p) : ""}</div>
       </div>
-      <div class="pt-calc" id="pt-calc-${i}">${calcIsOpen(p) ? calcPanelHtml(i, p) : ""}</div>
       <div class="pt-images" id="pt-images-${i}">${imgChips}${fileChips}</div>
       <div class="pt-cam-msg" id="pt-cam-msg-${i}"></div>
-      <div class="pt-cam-msg" id="pt-jira-msg-${i}"></div>
       <div class="pt-cam-msg" id="pt-feed-msg-${i}"></div>
       <div class="pt-feed">
         <div class="pt-pins" id="pt-pins-${i}">${pinsHtml(i, p)}</div>
@@ -1414,14 +1237,12 @@ function renderPoints() {
   list.querySelectorAll("select[data-f]").forEach(el => {
     el.addEventListener("change", () => {
       card.points[+el.dataset.i][el.dataset.f] = el.value;
-      // Quality change needs a re-render: the Jira ticket button's
-      // visibility is derived from it, not just displayed.
-      if (el.dataset.f === "quality") renderPoints();
     });
   });
   list.querySelectorAll("button[data-act]").forEach(btn => {
     btn.addEventListener("click", () => {
       const i = +btn.dataset.i, act = btn.dataset.act;
+      if (["del", "dup", "up", "down"].includes(act)) closeCamera();   // indexes shift under an open camera
       if (act === "del") {
         if (card.points[i].locked) return;   // locked points can't be removed
         card.points.splice(i, 1);
@@ -1430,26 +1251,10 @@ function renderPoints() {
       if (act === "up" && i > 0) [card.points[i-1], card.points[i]] = [card.points[i], card.points[i-1]];
       if (act === "down" && i < card.points.length - 1) [card.points[i+1], card.points[i]] = [card.points[i], card.points[i+1]];
       if (act === "subsystem") card.points[i].subsystem = !card.points[i].subsystem;   // stays lit until clicked again
-      if (act === "flag") {
-        card.points[i].flagged = !card.points[i].flagged;   // works regardless of locked
-      }
       if (act === "capture") { capturePointImage(i); return; }
       if (act === "preview") { togglePreview(i); return; }
-      if (act === "jira") { createJiraTicket(i); return; }
       if (act === "branch" || act === "extend") { feedCard(i, act); return; }
       if (act === "measure") { toggleMeasure(i); return; }
-      if (act === "addfile") {
-        const inp = document.createElement("input");
-        inp.type = "file";
-        inp.addEventListener("change", () => { if (inp.files[0]) addCardFile(card.points[i], inp.files[0]); });
-        inp.click();
-        return;
-      }
-      if (act === "calc") {
-        const st = calcState.get(card.points[i]) || {exprs: [""]};
-        st.open = !st.open;
-        calcState.set(card.points[i], st);
-      }
       if (act === "module") {
         const st = moduleState.get(card.points[i]) || {};
         st.open = !st.open;
@@ -1458,7 +1263,7 @@ function renderPoints() {
       renderPoints();
     });
   });
-  card.points.forEach((_, i) => { bindModulePanel(i); bindCalcPanel(i); bindMeasurePanel(i); });
+  card.points.forEach((_, i) => { bindModulePanel(i); bindMeasurePanel(i); });
   list.querySelectorAll("button[data-rm-img]").forEach(btn => {
     btn.addEventListener("click", () => {
       const i = +btn.dataset.i, fn = btn.dataset.rmImg;
@@ -1496,7 +1301,7 @@ function esc(s) { return (s??"").toString().replace(/&/g,"&amp;").replace(/</g,"
 document.getElementById("addPointBtn").addEventListener("click", () => {
   card.points.push({seq: nextSeq(), action:"", expected:"", observed:"", reference:"",
                      responsible_party:"", date:"", time:"", initial:"", quality:"",
-                     locked: false, flagged: false, images: [], files: [],
+                     locked: false, images: [], files: [],
                      parameters: [], signals: "", runs: {}, module: "", args: ""});
   renderPoints();
 });
@@ -1666,7 +1471,6 @@ function normalizeCard(c) {
   if (!c.files_migrated) c.files_migrated = false;
   (c.points || []).forEach(p => {
     if (!("locked" in p)) p.locked = false;
-    if (!("flagged" in p)) p.flagged = false;
     if (!p.images) p.images = [];
     if (!p.files) p.files = [];
     if (!("observed" in p)) p.observed = "";
@@ -1761,7 +1565,7 @@ document.getElementById("exportDocxBtn").addEventListener("click", async () => {
 bindMeta();
 card.points = [{seq:10, action:"", expected:"", observed:"", reference:"",
                 responsible_party:"", date:"", time:"", initial:"", quality:"",
-                locked:false, flagged:false, images:[], files:[],
+                locked:false, images:[], files:[],
                 parameters:[], signals:"", runs:{}, module:"", args:""}];
 renderPoints();
 renderNomenclature();

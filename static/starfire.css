@@ -62,20 +62,9 @@
   .pt-sign label { display: block; font-size: 10px; color: var(--dim); margin-bottom: 2px; }
   .pt-sign .time-row { display: flex; gap: 4px; }
   .pt-main label { display: block; font-size: 11px; color: var(--dim); margin-bottom: 3px; }
-  /* Flag: amber instead of blue, on the point number and whichever
-     sign-off fields are currently active -- independent of locked. */
-  .pt-card.flagged .pt-head input.seq { color: var(--amb); }
-  .pt-card.flagged .pt-sign input:focus, .pt-card.flagged .pt-sign select:focus,
-  .pt-card.flagged .pt-main textarea:focus { border-color: var(--amb); }
-  .pt-card.flagged .pt-sign .time-row .btn:hover,
-  .pt-card.flagged .pt-sign .time-row .btn:focus { border-color: var(--amb); color: var(--amb); }
-  .flag-btn.flagged { color: var(--amb); border-color: var(--amb); }
-  /* Amber on hover regardless of flagged state. .btn.flag-btn:hover is
-     deliberately more specific than .btn:hover, so it wins regardless of file order. */
-  .btn.flag-btn:hover, .btn.flag-btn:active { border-color: var(--amb); color: var(--amb); }
-  /* Capture and Measure both get green on hover -- both are "record a
-     reading" actions (a photo, a future equipment measurement). */
-  .pt-btns button[data-act="capture"]:hover, .pt-btns button[data-act="capture"]:active {
+  /* CAPTURE, in the open camera panel: green on hover, a "record a reading" action. */
+  .pt-camera { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+  .pt-camera button[data-act="capture"]:hover, .pt-camera button[data-act="capture"]:active {
     border-color: var(--nvg); color: var(--nvg);
   }
   /* The measure and activate (module) buttons both get magenta on
@@ -85,7 +74,6 @@
      .btn:hover's specificity exactly, so whichever rule sits later in
      the file silently wins regardless of which is "correct". */
   .btn.measure-toggle:hover, .btn.measure-toggle:active,
-  .btn.calc-toggle:hover, .btn.calc-toggle:active,
   .btn.module-toggle:hover, .btn.module-toggle:active {
     border-color: var(--magenta); color: var(--magenta);
   }
@@ -117,15 +105,9 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 8' fill='none' stroke='%23b8ffd0' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 1.5 6 6.5 11 1.5'/%3E%3C/svg%3E"); }
   /* A text input with its action button beside it: module name + run, command + send. */
   /* Under the Module column: the right-hand third of the row. */
-  .pt-calc { margin: 20px 0 0 calc(2 * (100% - 32px) / 3 + 32px); }
-  .pt-calc label { display: block; font-size: 11px; color: var(--dim); margin-bottom: 3px; }
-  .calc-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
-  .calc-chip { font-family: monospace; text-transform: none; }
-  .calc-row { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin-bottom: 10px; }
-  .calc-row input { width: 100%; box-sizing: border-box; font-family: monospace; font-size: 15px; }
-  .calc-out { font-family: monospace; font-size: 22px; color: var(--nvg); user-select: all; overflow-wrap: anywhere; }
-  .calc-out.arr { font-size: 14px; }
-  .calc-out.err { font-size: 13px; color: var(--rd); user-select: text; }
+  .measure-out { font-family: monospace; font-size: 22px; color: var(--nvg); user-select: all; overflow-wrap: anywhere; }
+  .measure-out.arr { font-size: 14px; }
+  .measure-out.err { font-size: 13px; color: var(--rd); user-select: text; }
   .send-row { display: flex; gap: 6px; margin-bottom: 8px; }
   .send-row input, .send-row select { flex: 1; min-width: 0; }
   .mod-row { align-items: flex-end; }
@@ -322,7 +304,7 @@
   .side-btns .btn { text-align: left; }
   /* Test Report tab: file panel on the left, the printable report on the right. */
   .test-panel.report-panel.active { display: flex; }
-  .test-panel.report-panel iframe { position: static; flex: 1; width: auto; height: 100%; background: #fff; }
+  .test-panel.report-panel iframe { position: static; flex: 1; width: auto; height: 100%; background: var(--bg); }
   .report-side { width: 320px; flex: none; box-sizing: border-box; overflow: auto; padding: 16px;
                  display: flex; flex-direction: column; gap: 14px; border-right: 1px solid var(--stroke); }
   .report-box { border: 1px solid var(--stroke); background: var(--panel); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
@@ -408,6 +390,7 @@
                          }
 .report-doc.preview h2 { font-size: 13px; font-weight: 700; color: var(--dim); text-transform: uppercase; letter-spacing: .12em;
                          margin: 1.2rem 0 10px; }
+.report-doc.preview h3 { font-size: 13px; font-weight: 700; color: var(--bl); margin: 0 0 8px; }
 .report-doc.preview .meta { font-size: 12px; color: var(--dim); margin-bottom: 4px; }
 .report-doc.preview .meta:last-of-type { margin-bottom: 8px; }
 .report-doc.preview .meta b { font-weight: 400; font-size: 11px; }
@@ -597,7 +580,7 @@ html:not([data-theme]) .editor-doc .sig-wrap textarea:focus { background: transp
 html:not([data-theme]) .editor-doc .pt-head input.seq { background: rgba(90,174,255,.10); border-color: rgba(90,174,255,.38); }
 html:not([data-theme]) .editor-doc .pt-card.pt-plot .pt-head input.seq { opacity: 1; color: var(--magenta);
   background: rgba(230,92,242,.08); border-color: rgba(230,92,242,.38); }
-/* Buttons: a quiet base under :where, so a button's own state (AUTORUN on, flag, primary, delete) still wins */
+/* Buttons: a quiet base under :where, so a button's own state (AUTORUN on, primary, delete) still wins */
 :where(html:not([data-theme]) .editor-doc) .btn { background: var(--hi); font-family: "B612", system-ui, sans-serif; letter-spacing: .04em;
   transition: background .12s, border-color .12s, color .12s; }
 :where(html:not([data-theme]) .editor-doc) .btn:hover { background: #17211B; border-color: var(--gb); color: #EAFBEE; }
@@ -662,18 +645,16 @@ html[data-ink="tetra"]:not([data-theme]) ::selection { background: rgba(255,0,25
 [data-theme="mono"] select:focus, [data-theme="mono"] textarea:focus { box-shadow: inset 0 0 0 1px var(--ink); }
 [data-theme="mono"] .btn:disabled:hover { box-shadow: none; }
 [data-theme="mono"] .tab-btn.active { font-weight: 700; box-shadow: inset 0 3px 0 var(--ink); }
-/* On / flagged: inverted. */
-[data-theme="mono"] .flag-btn.flagged, [data-theme="mono"] .btn.pin-toggle.on, [data-theme="mono"] .btn.btn-plot.on,
+/* On: inverted. */
+[data-theme="mono"] .btn.pin-toggle.on, [data-theme="mono"] .btn.btn-plot.on,
 [data-theme="mono"] .report-btns .btn.on, [data-theme="mono"] .pin-btn.active { background: var(--ink); color: var(--paper); }
-[data-theme="mono"] .pt-card.flagged { box-shadow: 0 0 0 2px var(--ink); }
-[data-theme="mono"] .pt-card.flagged .pt-head input.seq { font-weight: 700; border-width: 3px; }
 [data-theme="mono"] .live-tick:has(input:checked) { font-weight: 700; }
 /* Connections: a symbol for each state. */
 [data-theme="mono"] .st-on::before, [data-theme="mono"] .pt-module label.conn-box.on::before { content: "\2713 "; }
 [data-theme="mono"] .st-warn::before { content: "\26A0 "; }
 [data-theme="mono"] .st-bad::before, [data-theme="mono"] .pt-module label.conn-box.bad::before { content: "\2717 "; }
 /* Errors and warnings: bold, with a warning sign where it fits. */
-[data-theme="mono"] .calc-out.err, [data-theme="mono"] .pt-cam-msg, [data-theme="mono"] #warningsList textarea,
+[data-theme="mono"] .measure-out.err, [data-theme="mono"] .pt-cam-msg, [data-theme="mono"] #warningsList textarea,
 [data-theme="mono"] .module-status.failed, [data-theme="mono"] .sy-errors { font-weight: 700; }
 [data-theme="mono"] .sy-errors > div::before { content: "\26A0 "; }
 /* Signals box, as code is set in the book: keywords bold, comments italic. */

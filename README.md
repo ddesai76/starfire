@@ -1,12 +1,21 @@
 # Starfire
 
-**Starfire 5.2.0 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
+**Starfire 5.3.0 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
 
 Signet, a coordination language for wiring modules written in different languages, comes built into Starfire, and also runs on its own as the `signet` command (`pipx install signet-lang`). Each point's Signals box holds the Signet that connects its module to Signals from earlier points, and a whole card can be imported from or exported as a Signet wiring script (`.sg`). A test card's modules and the Signals connecting them make up a ***System***, which Starfire draws as a block diagram.
 
 Together, Starfire and Signet enable a test evolution to be organized, visualized, and evaluated as a ***System of Signals***.
 
 For further detail, see *The Signet Programming Language* (Daniel Desai, 2026), Chapters 11–15.
+
+## What's new in 5.3.0
+
+- **One camera button:** it opens the point's camera panel, and CAPTURE in the panel saves the image. Closing the panel releases the camera.
+- **EXPORT .SFX on an `SB-` tab** writes just the subsystem's System file, with the Signals it takes from other points listed as open inputs.
+- **The TR tab follows the theme**, ink included: Retro, NVIS and Garnet no longer show a B/W report, and plots in a report are drawn in the tab's theme (B/W on paper).
+- Point chips show Signals only; a point's other files stay attached, for Branch, Extend and reports.
+- Removed: Flag, the Calculator, Jira tickets and the + (add file) button. Campaigns and cards from 5.2 open as before.
+- A second launch in the same folder says which version is already running.
 
 ## What's new in 5.2.0
 
@@ -52,9 +61,8 @@ Starfire runs on Linux and Windows. It needs:
 
 - Python 3 (on Windows, from python.org or winget, not the Microsoft Store stub)
 - `python-docx` (`.docx` export)
-- NumPy 2 or later (the test point Calculator)
+- NumPy 2 or later (Python modules that pass arrays)
 - `signet.py`, which comes with Starfire (or from the [Signet repo](https://github.com/ddesai76/signet)), next to `starfire.py`. Without it, Starfire builds and runs as usual, but the Signals box, live list, System diagrams, plots and stamping are off.
-- Optionally, `jira_config.json` in the working directory, to turn on Jira tickets.
 - To build the binary, PyInstaller.
 
 ```sh
@@ -84,7 +92,7 @@ bash starfi.sh --all --new dist2   # build and run in dist2/
 bash starfi.sh --build --install-desktop   # also add a menu entry
 ```
 
-The build puts `starfire`, and `jira_config.json` if present, into `dist/`. If `signet.py` is next to `starfi.sh`, Signet is built in, so the binary needs nothing else.
+The build puts `starfire` into `dist/`. If `signet.py` is next to `starfi.sh`, Signet is built in, so the binary needs nothing else.
 
 - `--new` needs `--build` or `--all`, and `--clean` has no effect with it.
 - `--clean` also deletes any modules already in `dist/`.
@@ -156,16 +164,13 @@ A test card has fields for metadata, nomenclature, references, notes and warning
 - responsible party, date and time;
 - initials and a sign-off quality (RFI, PASS, CAUTION or FAIL).
 
-Each point has six tools:
+Each point has three tools:
 
 | Tool | Does |
 |---|---|
-| Flag | Marks the point amber, for reference only. |
-| Camera | Live preview and image capture from a webcam or connected device. |
+| Camera | Opens a live preview from a webcam or connected device; CAPTURE in it saves an image to the point. |
 | Measure | A live, view-only look at the point's Signals. |
 | Activate | Opens the module column: a module, with parameters, arguments and Signals code. RUN starts it and BREAK stops it. Shows the status (RUNNING, COMPLETE, FAILED or BROKEN), exit code, run time and output. |
-| Calculator | Works on a point's `.csv` or `.txt`, for example `max @voltage`. |
-| Add | Attaches a file to the point. |
 
 ### Running a module
 
@@ -210,7 +215,7 @@ Signals can be numbers, text, vectors, series, complex numbers and quaternions (
 
 **BUILD SYSTEM** in a card's sidebar opens an `SY-xxx` tab (`TC-001` opens `SY-001`). It shows the card's modules, sources and live files, with one line per source of every `connect()`. A box is outlined by its module's last run, and a line turns amber when its source has data. Stepped feedback loops are drawn dashed. A point with no module is drawn as an operator box (amber) when its value or its status feeds another point.
 
-**Subsystems.** Light the dashed subsystem icon on two or more points (beside BRANCH and EXTEND; it stays lit until clicked again), then **BUILD SUBSYSTEM** in the sidebar opens those points of the System in an `SB-` tab, headed `SB-001 | TC-001 [10, 20, 30]`. It needs the card's System built first, and every lit point must link to another lit point through a Signal between them: point 30 fed only through point 20 can't join point 10 without 20. A subsystem is part of its card, not a card of its own, and it has no RUN: it shows the parent System's last runs.
+**Subsystems.** Light the dashed subsystem icon on two or more points (beside BRANCH and EXTEND; it stays lit until clicked again), then **BUILD SUBSYSTEM** in the sidebar opens those points of the System in an `SB-` tab, headed `SB-001 | TC-001 [10, 20, 30]`. It needs the card's System built first, and every lit point must link to another lit point through a Signal between them: point 30 fed only through point 20 can't join point 10 without 20. A subsystem is part of its card, not a card of its own, and it has no RUN: it shows the parent System's last runs. EXPORT .SFX on an `SB-` tab writes just those points' System file; a Signal from another point stays connected to its Signal file and is listed under `starfire.subsystem.open_inputs`.
 
 **Plots.** A `plot()` line in a Signals box draws Signals in the browser, as in Signet:
 
@@ -298,7 +303,7 @@ B/W, Retro and NVIS each draw everything in one color (their `--ink`) on one bac
 | Text | `#CDEFD3` | Body text |
 | Blue | `#5AAEFF` | Point numbers, focus, Julia modules |
 | Green | `#4BE86A` | Complete runs, plots, binaries |
-| Yellow | `#F2D44B` | Flags, data |
+| Yellow | `#F2D44B` | Data |
 | Amber | `#FFB000` | Signet modules |
 | Orange | `#FF7F2A` | Python modules |
 | Red | `#FF5C3D` | Failed runs and errors |

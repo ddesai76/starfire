@@ -3,7 +3,7 @@
 # regress.py:     STARFIRE REGRESSION SUITE (LINUX AND WINDOWS, SOURCE OR BINARY)
 # AUTHOR:         DANIEL DESAI
 # UPDATED:        2027-01-01
-# VERSION:        5.2.0 (GARNET)
+# VERSION:        5.3.0 (GARNET)
 #
 
 """
@@ -752,6 +752,53 @@ def subsystem_icon_saved(sf):
     expect("openSubsystemTab" in sf.req("/", raw=True)[1].decode(), "the campaign page can't open SB- tabs")
     expect('(g.points ? ` [${g.points.join(", ")}]` : "")' in sf.req("/system", raw=True)[1].decode(), "SB- header isn't SB-001 | TC-001 [10, 20, 30]")
 
+
+
+@case
+def subsystem_sfx(sf):
+    card = {"id": CARD, "points": [{"seq": 10, "module": "emit.py"},
+                                   {"seq": 20, "module": "double.sg", "signals": "connect(10:emit.value!, double.x)"},
+                                   {"seq": 30, "module": "scale.py", "signals": "connect(20:double.y!, scale.x)"}]}
+    st, sx = sf.req("/export/sfx", {"card": card, "campaign": CAMP, "live": [], "points": ["30", "20"]})
+    sub = sx.get("starfire", {}).get("subsystem", {})
+    expect(st == 200 and sorted(sx["modules"]) == ["double", "scale"] and sub.get("id") == "SB-001" and sub.get("points") == [20, 30]
+           and sub.get("open_inputs") == ["double.x"], f"SB .sfx: {st} {sx.get('error') or (sorted(sx['modules']), sub)}")
+    st, g = sf.req("/system_view", sx)
+    expect(st == 200 and g["system"] == "SB-001" and g["points"] == ["20", "30"] and "<svg" in g.get("svg", ""), f"SB .sfx reopens: {st} {g.get('system')}")
+    st, sx = sf.req("/export/sfx", {"card": card, "campaign": CAMP, "live": [], "points": ["10", "30"]})
+    expect(st == 400 and "isn't connected" in sx.get("error", ""), f"an unconnected SB .sfx: {st} {sx}")
+    page = sf.req("/system", raw=True)[1].decode()
+    expect("subPoints.length ? {points: subPoints}" in page, "SB- tab doesn't export its points")
+
+
+# ---- Garnet 5.3: Flag, Calculator, Jira and the + button are gone; files from 5.2 still open ----
+
+@case
+def garnet53_old_files(sf):
+    camp = {"id": "SC-053", "title": "Old", "jira_epic_key": "PROJ-1", "tests": [{"seq": 1, "test_id": "TC-053", "title": ""}]}
+    expect(sf.post("/save_campaign", camp).get("saved"), "a .camp with jira_epic_key isn't saved")
+    back = json.loads(sf.req("/load?file=SC-053.camp", raw=True)[1])
+    expect(back["id"] == "SC-053" and "jira_epic_key" not in back, f"jira_epic_key kept: {sorted(back)}")
+    card = {"id": "TC-053", "old_key": 1, "points": [{"seq": 10, "flagged": True, "files": ["a.txt", "a.sig"]}]}
+    expect(sf.post("/save", card).get("saved"), "a .test with flagged isn't saved")
+    back = json.loads(sf.req("/load?file=TC-053.test", raw=True)[1])
+    expect("flagged" not in back["points"][0] and back["points"][0]["files"] == ["a.txt", "a.sig"] and "old_key" not in back,
+           f"old card: {back}")
+
+
+@case
+def garnet53_removed(sf):
+    page = sf.req("/test", raw=True)[1].decode()
+    for gone in ('data-act="flag"', 'data-act="calc"', 'data-act="jira"', 'data-act="addfile"', "JIRA_AVAILABLE", "__JIRA"):
+        expect(gone not in page, f"{gone} still on the card page")
+    expect('data-act="capture"' in page and "previewOpenIndex === i ?" in page, "CAPTURE isn't in the camera panel")
+    expect('.filter(fn => fn.endsWith(".sig"))' in page, "non-Signal file chips still shown")
+    expect("jira" not in sf.req("/", raw=True)[1].decode().lower(), "Jira on the campaign page")
+    for path in ("/calc", "/create_jira_ticket", "/add_card_file"):
+        st, _ = sf.req(path, {})
+        expect(st == 404, f"{path} answers {st}")
+    info = json.loads(sf.req("/info", raw=True)[1])
+    expect(re.fullmatch(r"\d+\.\d+\.\d+|\?", info.get("version", "")) is not None, f"/info version: {info}")
 
 # ---- Hliuth (5.1.0): Starfire finds an installed hlc (0.1.3 or later); tests/fixtures/hlc stands in for it ----
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures")
