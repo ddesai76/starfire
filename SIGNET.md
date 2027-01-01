@@ -1,6 +1,6 @@
 # Signet
 
-**Signet 27** (27.1.0.0) is a lightweight coordination language for building systems of programs written in any language. The programs, called ***modules***, pass results to one another as ***Signals***. Signet is the wiring between them, a typed directed multigraph where modules are nodes and Signals are arrows.
+**Signet 27** (27.1.0.1) is a lightweight coordination language for building systems of programs written in any language. The programs, called ***modules***, pass results to one another as ***Signals***. Signet is the wiring between them, a typed directed multigraph where modules are nodes and Signals are arrows.
 
 Signet was initially developed for [Starfire](https://github.com/ddesai76/starfire), an engineering environment for test and model-based design, where each test point can run a module. It also runs on its own, as wiring code in any folder of modules, or a line at a time in a REPL.
 
@@ -138,7 +138,7 @@ Appendix A of the book has the full quick reference: 120 reserved words, the ope
 
 ### What's new
 
-Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 up to Signet 27 (27.1.0.0), the first stable release. 26.b.0.1.9.12 was the last release to change the language; the releases since add to the helpers, add the Tetra plot theme (26.b.0.1.9.17), and fix errors (26.b.0.1.9.18). 27.1.0.0 adds nothing new: it is 26.b.0.1.9.18 under the stable name.
+Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 up to Signet 27 (27.1.0.0), the first stable release. 26.b.0.1.9.12 was the last release to change the language; the releases since add to the helpers, add the Tetra plot theme (26.b.0.1.9.17), and fix errors (26.b.0.1.9.18). 27.1.0.0 adds nothing new: it is 26.b.0.1.9.18 under the stable name. 27.1.0.1 raises a matrix, tensor or tessar's limit to 16,000,000 cells.
 
 **Plots**
 
@@ -154,7 +154,7 @@ Everything since the book's first edition (26.b.0.1.7), from 26.b.0.1.9 up to Si
 | Feature | What it does |
 |---|---|
 | `tessar::float`, `tessar::complex` | A dense 4-D array with named axes. See Tessar |
-| Up to 4,000,000 cells | A matrix, tensor or tessar holds up to 4,000,000 cells (26.b.0.1.9.11; 1,000,000 before) |
+| Up to 16,000,000 cells | A matrix, tensor or tessar holds up to 16,000,000 cells (27.1.0.1; 4,000,000 from 26.b.0.1.9.11, 1,000,000 before) |
 | `matrix::`, `tensor::` | The same with two or three axes |
 | `series2tess`, `tess2series`, `series2mat`, `mat2series`, `series2tens`, `tens2series` | Make a tessar, matrix or tensor from series, and read a series back out of one |
 | `peak`, `support`, `signature` | The strongest cell, the reach of the occupied cells, and those cells' values cropped to their bounding box, at every rank. `peak(s)` and `support(s)` work on a series (along its domain) and a vector (along its index) too |
@@ -263,7 +263,7 @@ A tessar is a dense 4-D array with a name and coordinates on each axis: in effec
  "regions": [{"id": "T12345", "cells": [[16, 9, 3, 9], [16, 10, 3, 9], …]}]}
 ```
 
-Its type is `tessar::float` or `tessar::complex` (complex values are kept as `{"re", "im"}`, as elsewhere). Axis names follow the rules for a series domain, so they can't be type words, and `units` is optional. A tessar holds at most 4,000,000 cells, and a larger one is refused with a message saying so. Its .sig is plain JSON; a NumPy sidecar for larger arrays is planned.
+Its type is `tessar::float` or `tessar::complex` (complex values are kept as `{"re", "im"}`, as elsewhere). Axis names follow the rules for a series domain, so they can't be type words, and `units` is optional. A tessar holds at most 16,000,000 cells, and a larger one is refused with a message saying so. Its .sig is plain JSON; a NumPy sidecar for larger arrays is planned.
 
 `regions` is optional. Each region has an ID (a name, such as `T12345`) and the indices of its cells, counted from 0. Every listed cell must be occupied, and no cell can be in two regions. A perception stack might give each target it sees a region, so one tessar carries every target from one sensor.
 
@@ -294,7 +294,7 @@ for i = 0:length(regions(t)) - 1
 next i
 ```
 
-A tessar can carry an optional lattice marker, `"lattice": {"type": "D4", "parity": 0}`. A D4 tessar is a checkerboard: only cells whose indices, counted from 0, add up to a number of that parity (0 even, 1 odd) may be occupied, the rest staying `null`. This is how hyperdiamond, an independent C++ library for 4-D data on the D4 lattice, exchanges its data as an ordinary tessar. Signet refuses a D4 tessar with an occupied cell of the wrong parity, naming it (`line 7: perception.front! is D4 (parity 0) but cell [3, 0, 0, 0] is occupied`), and keeps the marker through stamps, `connect`, `route`, `region`, `sync` and `window`. `signature` flips the parity when its crop starts at an odd index sum, so every cell keeps its meaning. A D4 tessar's 4,000,000-cell limit counts only its lattice cells. With no marker, or `{"type": "Z4"}`, every cell may be occupied.
+A tessar can carry an optional lattice marker, `"lattice": {"type": "D4", "parity": 0}`. A D4 tessar is a checkerboard: only cells whose indices, counted from 0, add up to a number of that parity (0 even, 1 odd) may be occupied, the rest staying `null`. This is how hyperdiamond, an independent C++ library for 4-D data on the D4 lattice, exchanges its data as an ordinary tessar. Signet refuses a D4 tessar with an occupied cell of the wrong parity, naming it (`line 7: perception.front! is D4 (parity 0) but cell [3, 0, 0, 0] is occupied`), and keeps the marker through stamps, `connect`, `route`, `region`, `sync` and `window`. `signature` flips the parity when its crop starts at an odd index sum, so every cell keeps its meaning. A D4 tessar's 16,000,000-cell limit counts only its lattice cells. With no marker, or `{"type": "Z4"}`, every cell may be occupied.
 
 ### Celerity and window
 
@@ -480,7 +480,7 @@ signet [file] [--param NAME=VALUE] [--check] [--lineage SIG]
 | `--sources` | With `--sgx`, puts each module's source in the System file too |
 | `--toolchains` | Lists the module languages this machine can run or build, with versions |
 | `-q`, `--quiet` | Starts the REPL without its banner |
-| `--version` | Prints the version and its date: `signet 27.1.0.0 (2026-12-31)` |
+| `--version` | Prints the version and its date: `signet 27.1.0.1 (2027-01-01)` |
 
 With no file, `signet` starts the REPL.
 
@@ -520,7 +520,7 @@ $ signet
    _____ _                  __      signet-lang.org/documentation
   / ___/(_)___ _____  ___  / /_     Type :help for help, Ctrl-D to leave.
   \__ \/ / __ `/ __ \/ _ \/ __/
- ___/ / / /_/ / / / /  __/ /_       Version 27.1.0.0 (2026-12-31)
+ ___/ / / /_/ / / / /  __/ /_       Version 27.1.0.1 (2027-01-01)
 /____/_/\__, /_/ /_/\___/\__/       Linux x86_64, Python 3.12.3
        /____/
 
@@ -531,7 +531,7 @@ signet> echo(v)
 line 3: v = [1, 2, 3]
 ```
 
-In a terminal narrower than 74 columns, it prints one line instead: `Signet 27.1.0.0 (2026-12-31) on Linux x86_64, Python 3.12.3`.
+In a terminal narrower than 74 columns, it prints one line instead: `Signet 27.1.0.1 (2027-01-01) on Linux x86_64, Python 3.12.3`.
 
 Names, functions and connections carry from one entry to the next. A block runs once it is closed; a blank line inside one shows what it still lacks. Ctrl-C stops a run. `:vars` lists the variables and functions, `:clear` forgets them, `:help` lists the commands, and `:quit` or Ctrl-D leaves. Piped in (`signet < steps.sg`), it prints no prompts and exits `1` if any entry failed.
 

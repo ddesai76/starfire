@@ -4,16 +4,20 @@ Starfire comes in two editions, kept in this repository:
 
 | Edition | Version | License | Where |
 |---|---|---|---|
-| **Garnet** | 5.3.3 | Apache 2.0 | `garnet/`. Runs in a browser; this README covers it. |
+| **Garnet** | 5.3.4 | Apache 2.0 | `garnet/`. Runs in a browser; this README covers it. |
 | **Deneb** | 6.0.0, coming | FSL-1.1-ALv2 (source-available) | `deneb/`. Nothing to build yet; see Deneb, below. |
 
-**Starfire 5.3.3 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
+**Starfire 5.3.4 (Garnet)** is a design suite for engineering test plans (campaigns) and procedures (cards), that runs in a browser. Test cards comprise a series of test points, and each point can run a ***module*** (a program in any language) and record its result.
 
 Signet, a coordination language for wiring modules written in different languages, comes built into Starfire, and also runs on its own as the `signet` command (`pipx install signet-lang`). Each point's Signals box holds the Signet that connects its module to Signals from earlier points, and a whole card can be imported from or exported as a Signet wiring script (`.sg`). A test card's modules and the Signals connecting them make up a ***System***, which Starfire draws as a block diagram.
 
 Together, Starfire and Signet enable a test evolution to be organized, visualized, and evaluated as a ***System of Signals***.
 
 For further detail, see *The Signet Programming Language* (Daniel Desai, 2026), Chapters 11–15.
+
+## What's new in 5.3.4
+
+- Signet 27 (27.1.0.1) built in: a matrix, tensor or tessar Signal holds up to 16,000,000 cells (4,000,000 before).
 
 ## What's new in 5.3.3
 
@@ -55,7 +59,7 @@ For further detail, see *The Signet Programming Language* (Daniel Desai, 2026), 
 
 | File | What it is |
 |---|---|
-| `signet.py` | Signet 27 (27.1.0.0), built in (see `SIGNET.md`); shared |
+| `signet.py` | Signet 27 (27.1.0.1), built in (see `SIGNET.md`); shared |
 | `modules/` | Example modules (see `modules/MODULES.md`); shared |
 | `garnet/starfire.py` | Server and application |
 | `garnet/garnet.sh` | Builds/runs the Linux binary `starfire` (PyInstaller) |
